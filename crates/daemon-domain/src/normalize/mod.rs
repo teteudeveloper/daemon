@@ -1,6 +1,6 @@
-//! Turns written text into text that can be read aloud in Portuguese. This is the
-//! only gate through which text may reach the synthesizer.
+//! Turns written text into text that can be read aloud. This is the only gate through which text may reach the synthesizer.
 
+mod foreign;
 mod markdown;
 mod measures;
 mod numbers;
@@ -14,7 +14,10 @@ use regex::Regex;
 
 pub use pronunciations::{InvalidPronunciation, Pronunciations};
 
-use crate::text::{collapse_whitespace, is_combining_mark};
+use crate::{
+    language::Language,
+    text::{collapse_whitespace, is_combining_mark},
+};
 
 /// Text that is safe to synthesize. The field is private and [`Normalizer`] is the
 /// only source, so the compiler keeps raw text away from the voice.
@@ -37,7 +40,7 @@ impl SpeakableText {
         SENTENCE
             .find_iter(&self.0)
             .map(|sentence| sentence.as_str().trim())
-            .filter(|sentence| sentence.chars().any(char::is_alphabetic))
+            .filter(|sentence| sentence.chars().any(char::is_alphanumeric))
             .map(|sentence| Self(sentence.to_owned()))
             .collect()
     }
@@ -74,10 +77,29 @@ impl Normalizer {
             Err(NothingToSay)
         }
     }
+
+    /// Like [`Normalizer::normalize`], for an answer in another language. The
+    /// user's pronunciations are for the Portuguese voice, so they are left out.
+    pub fn normalize_in(
+        &self,
+        raw: &str,
+        language: &Language,
+    ) -> Result<SpeakableText, NothingToSay> {
+        match foreign::normalize(raw, language) {
+            Some(text) if text.chars().any(char::is_alphanumeric) => Ok(SpeakableText(text)),
+            Some(_) => Err(NothingToSay),
+            None => self.normalize(raw),
+        }
+    }
 }
 
 /// Drops whatever still cannot be read, such as emojis, and fixes the spacing.
 fn tidy(text: &str) -> String {
+    tidy_with(text, |_| false)
+}
+
+/// `keep` lets through what a language reads without help.
+fn tidy_with(text: &str, keep: impl Fn(char) -> bool) -> String {
     static BEFORE_MARK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s+([,.;:!?…)])"));
     static REPEATED: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"[,;:](?:\s*[,;:])*\s*([,;:.!?])"));
@@ -85,7 +107,13 @@ fn tidy(text: &str) -> String {
 
     let kept: String = text
         .chars()
-        .map(|c| if is_pronounceable(c) { c } else { ' ' })
+        .map(|c| {
+            if is_pronounceable(c) || keep(c) {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
     let text = collapse_whitespace(&kept);
     let text = BEFORE_MARK.replace_all(&text, "$1");
@@ -297,6 +325,34 @@ mod tests {
         );
         let text = normalizer.normalize("O git, o GITHUB e o digito").unwrap();
         assert_eq!(text.as_str(), "O guít, o guít râb e o digito");
+    }
+
+    #[test]
+    fn other_languages_keep_numbers_but_not_symbols() {
+        for (language, raw, expected) in [
+            (
+                Language::English,
+                "**It is 14:30**, 25% of 3.5 GB. That costs $1,500 at https://a.com/b.",
+                "It is 14 30, 25 percent of 3 point 5 gigabytes. That costs 1500 dollars at a link.",
+            ),
+            (
+                Language::Spanish,
+                "Son 1.500 € y 21,5 °C 🙂",
+                "Son 1500 euros y 21 coma 5 grados Celsius",
+            ),
+            (
+                Language::Italian,
+                "3,14 + 1 km",
+                "3 virgola 1 4 più 1 chilometri",
+            ),
+        ] {
+            let text = Normalizer::default().normalize_in(raw, &language).unwrap();
+            assert_eq!(text.as_str(), expected);
+        }
+        let text = Normalizer::default()
+            .normalize_in("São 14:30.", &Language::Portuguese)
+            .unwrap();
+        assert_eq!(text.as_str(), "São duas e meia da tarde.");
     }
 
     #[test]
