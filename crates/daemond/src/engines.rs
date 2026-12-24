@@ -3,9 +3,13 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use daemon_actions::{
+    Boundaries, CloseApplication, FindFile, ForceClose, Media, MoveFile, OpenApplication, OpenFile,
+    Power, RenameFile, Runner, SystemInfo, TrashFile, Volume,
+};
 use daemon_audio::Speaker;
 use daemon_config::{Config, XdgPaths, load_pronunciations};
-use daemon_domain::{normalize::Normalizer, speech::VoiceId};
+use daemon_domain::{action::Tool, normalize::Normalizer, speech::VoiceId};
 use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
 use ort::environment::Environment;
 
@@ -62,4 +66,45 @@ pub async fn transcriber(config: &Config, paths: &XdgPaths) -> Result<Whisper> {
         threads: THREADS,
     })
     .await?)
+}
+
+pub fn boundaries(config: &Config, paths: &XdgPaths) -> Boundaries {
+    Boundaries::new(
+        &config.security.allowed_directories(paths),
+        &config.security.excluded_directories(paths),
+        paths.home(),
+    )
+}
+
+/// Every tool that acts on the system. The ones about the assistant itself
+/// belong to the orchestrator.
+pub fn tools<R: Runner + 'static>(boundaries: &Boundaries, runner: &Arc<R>) -> Vec<Arc<dyn Tool>> {
+    let runner = || -> Arc<dyn Runner> { runner.clone() };
+    let boundaries = || boundaries.clone();
+    vec![
+        Arc::new(SystemInfo),
+        Arc::new(Volume { runner: runner() }),
+        Arc::new(Media),
+        Arc::new(Power::default()),
+        Arc::new(OpenApplication { runner: runner() }),
+        Arc::new(CloseApplication { runner: runner() }),
+        Arc::new(ForceClose { runner: runner() }),
+        Arc::new(FindFile {
+            boundaries: boundaries(),
+        }),
+        Arc::new(OpenFile {
+            boundaries: boundaries(),
+            runner: runner(),
+        }),
+        Arc::new(TrashFile {
+            boundaries: boundaries(),
+            runner: runner(),
+        }),
+        Arc::new(MoveFile {
+            boundaries: boundaries(),
+        }),
+        Arc::new(RenameFile {
+            boundaries: boundaries(),
+        }),
+    ]
 }

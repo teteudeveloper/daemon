@@ -2,6 +2,7 @@ use std::{fs, sync::Mutex};
 
 use async_trait::async_trait;
 use daemon_domain::{
+    action::{Risk, ToolSpec},
     audio::{AudioError, AudioOutput},
     normalize::{Normalizer, SpeakableText},
     speech::{SttError, TextToSpeech, Transcript, TtsError, VoiceId},
@@ -73,6 +74,61 @@ impl AudioInput for FakeInput {
     }
 }
 
+/// Only takes note of what it would do. Everything but the volume is risky.
+struct FakeTool {
+    name: &'static str,
+    done: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Tool for FakeTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: self.name.to_owned(),
+            description: String::new(),
+            parameters: Value::Null,
+        }
+    }
+
+    async fn resolve(&self, args: Value) -> Result<Value, ToolError> {
+        if args["query"] == "arquivo sumido" {
+            return Err(ToolError::Refused("não encontrei sumido".to_owned()));
+        }
+        Ok(args)
+    }
+
+    fn assess(&self, args: &Value) -> Risk {
+        match self.name {
+            _ if args["percent"] == 100 => Risk::Forbidden {
+                reason: "é alto demais".to_owned(),
+            },
+            "volume" => Risk::Safe,
+            _ => Risk::Confirm {
+                reason: "teste".to_owned(),
+            },
+        }
+    }
+
+    fn describe(&self, _: &Value) -> String {
+        "Vou fazer algo arriscado.".to_owned()
+    }
+
+    async fn execute(
+        &self,
+        action: ApprovedAction,
+        _: ToolContext,
+    ) -> Result<ToolOutcome, ToolError> {
+        let args = action.into_args_for(self.name)?;
+        self.done
+            .lock()
+            .unwrap()
+            .push(format!("{} {args}", self.name));
+        Ok(ToolOutcome::Verified {
+            data: serde_json::json!({ "summary": "Feito." }),
+        })
+    }
+}
+
 /// A running assistant, with its clock under control.
 struct Room {
     stt: Arc<FakeStt>,
@@ -81,6 +137,8 @@ struct Room {
     events: mpsc::Sender<SpeechEvent>,
     controls: mpsc::Sender<ControlRequest>,
     config_file: PathBuf,
+    /// What the fake tools executed.
+    done: Arc<Mutex<Vec<String>>>,
     service: JoinHandle<()>,
 }
 
@@ -102,13 +160,23 @@ impl Room {
             id: VoiceId("pm_alex".to_owned()),
         };
         let config = Config::parse("").unwrap();
-        let mut orchestrator = Orchestrator::new(
+        let done = Arc::new(Mutex::default());
+        let tools = ["volume", "power", "trash_file"].map(|name| {
+            Arc::new(FakeTool {
+                name,
+                done: Arc::clone(&done),
+            }) as Arc<dyn Tool>
+        });
+        let mut orchestrator = Orchestrator::new(Parts {
             voice,
-            stt.clone(),
-            input.clone(),
+            stt: stt.clone(),
+            input: input.clone(),
+            tools: tools.into(),
+            audit: AuditLog::new(directory.join("audit.jsonl")),
             config,
-            config_file.clone(),
-        )
+            config_file: config_file.clone(),
+            dictionary: directory.join("pronunciation.toml"),
+        })
         .unwrap();
         let (events, mut event_queue) = mpsc::channel(32);
         let (controls, mut control_queue) = mpsc::channel(4);
@@ -122,6 +190,7 @@ impl Room {
             events,
             controls,
             config_file,
+            done,
             service,
         }
     }
@@ -167,6 +236,23 @@ impl Room {
         finished.await.unwrap();
     }
 
+    fn done(&self) -> Vec<String> {
+        std::mem::take(&mut *self.done.lock().unwrap())
+    }
+
+    /// The stages recorded, in order.
+    fn audited(&self) -> Vec<String> {
+        let file = self.config_file.with_file_name("audit.jsonl");
+        fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let line: Value = serde_json::from_str(line).unwrap();
+                format!("{} {}", line["tool"], line["stage"]).replace('"', "")
+            })
+            .collect()
+    }
+
     fn saved_name(&self) -> Option<String> {
         Config::load(&self.config_file)
             .ok()
@@ -193,8 +279,8 @@ async fn speech_without_the_name_is_erased() {
 #[tokio::test(start_paused = true)]
 async fn the_name_and_the_request_come_together() {
     let room = Room::new("request");
-    let said = room.say("Ô Daemon, abre o navegador").await;
-    assert_eq!(said[0], "Entendi: abre o navegador.");
+    let said = room.say("Ô Daemon, conta uma piada").await;
+    assert_eq!(said[0], "Entendi: conta uma piada.");
     let modes = room.input.modes.lock().unwrap();
     assert_eq!(*modes, [InputMode::Paused, InputMode::Listening]);
 }
@@ -204,11 +290,11 @@ async fn a_continuation_needs_no_name_for_a_while() {
     let room = Room::new("follow-up");
     assert_eq!(room.say("Daemon").await, ["Pois não, senhor Carlos?"]);
     assert_eq!(
-        room.say("abre o navegador").await[0],
-        "Entendi: abre o navegador."
+        room.say("conta uma piada").await[0],
+        "Entendi: conta uma piada."
     );
     room.wait(20).await;
-    assert!(room.say("abre o navegador").await.is_empty());
+    assert!(room.say("conta uma piada").await.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -317,4 +403,87 @@ async fn muting_releases_the_microphone_until_it_is_undone() {
     assert_eq!(last_mode(), InputMode::Listening);
     room.wait(1).await;
     assert!(!room.say("Daemon, oi").await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn safe_actions_run_at_once_and_are_recorded() {
+    let room = Room::new("safe");
+    assert_eq!(
+        room.say("Daemon, aumenta o volume").await,
+        ["Feito, senhor Carlos."]
+    );
+    assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
+    assert_eq!(room.audited(), ["volume allowed", "volume verified"]);
+
+    let refused = room.say("volume 100").await.join(" ");
+    assert!(refused.contains("é alto demais"), "{refused}");
+    assert!(room.done().is_empty());
+    assert_eq!(room.audited()[2..], ["volume forbidden"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn risky_actions_run_only_after_the_exact_word_and_only_once() {
+    let room = Room::new("risky");
+    let question = room.say("Daemon, desliga o computador").await.join(" ");
+    assert!(question.contains("Confirma, senhor Carlos?"), "{question}");
+    assert!(room.done().is_empty());
+    room.say("Sim").await;
+    assert!(room.done().is_empty());
+    room.say("Confirmo").await;
+    assert_eq!(room.done(), [r#"power {"action":"power_off"}"#]);
+    // The same word again has nothing left to confirm.
+    room.say("Confirmo").await;
+    assert!(room.done().is_empty());
+    assert_eq!(room.audited(), ["power confirmed", "power verified"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unconfirmed_actions_never_run() {
+    let room = Room::new("unconfirmed");
+    room.say("Daemon, reinicia o computador").await;
+    room.say("Não").await;
+    room.say("Daemon, desliga o computador").await;
+    room.wait(10).await;
+    room.say("Daemon, confirmo").await;
+    assert!(room.done().is_empty());
+    assert_eq!(room.audited(), ["power cancelled", "power expired"]);
+}
+
+/// The answer is only good for the action that was asked about.
+#[tokio::test(start_paused = true)]
+async fn a_confirmation_does_not_reach_another_action() {
+    let room = Room::new("another");
+    room.say("Daemon, desliga o computador").await;
+    room.say("apaga o arquivo nota").await;
+    assert!(room.done().is_empty());
+    room.say("Confirmo").await;
+    assert_eq!(room.done(), [r#"power {"action":"power_off"}"#]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_confirmed_action_that_cannot_be_recorded_does_not_run() {
+    let room = Room::new("unrecorded");
+    // A folder in the place of the file makes the writing fail.
+    fs::create_dir_all(room.config_file.with_file_name("audit.jsonl")).unwrap();
+    room.say("Daemon, desliga o computador").await;
+    let answer = room.say("Confirmo").await.join(" ");
+    assert!(answer.contains("não a executei"), "{answer}");
+    assert!(room.done().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_target_is_explained() {
+    let room = Room::new("missing");
+    let answer = room.say("Daemon, apaga o arquivo sumido").await;
+    assert_eq!(answer, ["Não deu, senhor Carlos: não encontrei sumido."]);
+    assert!(room.done().is_empty() && room.audited().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_corrected_pronunciation_is_used_at_once() {
+    let room = Room::new("pronounce");
+    let question = room.say("Daemon, Steam se pronuncia istím").await.join(" ");
+    assert!(question.contains("vou passar a dizer istím"), "{question}");
+    let answer = room.say("Confirmo").await.join(" ");
+    assert!(answer.contains("Aprendi a dizer istím"), "{answer}");
 }

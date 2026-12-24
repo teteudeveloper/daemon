@@ -16,6 +16,7 @@ dev-text = ["dep:hound"]
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+daemon-actions.workspace = true
 daemon-audio.workspace = true
 daemon-brain.workspace = true
 daemon-config.workspace = true

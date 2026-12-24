@@ -1,15 +1,18 @@
 mod cli;
+mod commands;
 mod control;
 #[cfg(feature = "dev-text")]
 mod dev;
 mod engines;
 mod orchestrator;
+mod pronounce;
 mod rename;
 mod voice;
 
 use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc};
 
 use anyhow::{Context, Result};
+use daemon_actions::{AuditLog, SystemRunner};
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths};
 use tokio::signal::unix::{SignalKind, signal};
@@ -19,7 +22,7 @@ use tracing_subscriber::EnvFilter;
 use crate::{
     cli::Command,
     control::{ControlCommand, ControlServer},
-    orchestrator::Orchestrator,
+    orchestrator::{Orchestrator, Parts},
 };
 
 fn main() -> ExitCode {
@@ -53,6 +56,11 @@ fn dispatch() -> Result<()> {
         Command::Hear { files } => {
             init_logging()?;
             block_on(dev::hear(&load_config(None)?.0, &files))?;
+        }
+        #[cfg(feature = "dev-text")]
+        Command::Try { request } => {
+            init_logging()?;
+            block_on(dev::try_request(&load_config(None)?.0, &request))?;
         }
         #[cfg(feature = "dev-text")]
         Command::WakeTest { config } => {
@@ -149,13 +157,19 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let (microphone, mut events) = Microphone::start(environment, vad_model)?;
 
     info!(name = %config.assistant.name, "listening");
-    let mut orchestrator = Orchestrator::new(
+    let mut orchestrator = Orchestrator::new(Parts {
         voice,
-        Arc::new(transcriber),
-        Arc::new(microphone),
+        stt: Arc::new(transcriber),
+        input: Arc::new(microphone),
+        tools: engines::tools(
+            &engines::boundaries(&config, paths),
+            &Arc::new(SystemRunner),
+        ),
+        audit: AuditLog::new(paths.audit_file()),
         config,
         config_file,
-    )?;
+        dictionary: paths.pronunciation_file(),
+    })?;
     tokio::select! {
         result = orchestrator.run(&mut events, &mut controls) => result?,
         _ = terminate.recv() => {}

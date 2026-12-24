@@ -6,17 +6,22 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use daemon_brain::controls::{Control, recognize};
-use daemon_config::Config;
+use daemon_actions::{AuditEntry, AuditLog, Stage};
+use daemon_brain::{
+    commands,
+    controls::{self, Control},
+};
+use daemon_config::{Config, load_pronunciations};
 use daemon_domain::{
-    action::{Tool, ToolContext, ToolOutcome},
+    action::{Tool, ToolContext, ToolError, ToolOutcome},
     approval::{
-        ApprovedAction, AwaitingAction, ConfirmationRules, Decision, PendingAction, Resolution,
-        evaluate,
+        ApprovedAction, AwaitingAction, ConfirmationRules, Decision, PendingAction, Reply,
+        Resolution, propose,
     },
     audio::AudioClip,
     language::Language,
     listening::{AudioInput, InputMode, SpeechEvent, UtteranceId},
+    normalize::Normalizer,
     speech::{SpeechToText, SttHint, SttPass},
     state::AssistantState,
     wake::WakeMatcher,
@@ -26,7 +31,9 @@ use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 
 use crate::{
+    commands::request as tool_request,
     control::{ControlCommand, ControlRequest},
+    pronounce::PronounceTool,
     rename::RenameTool,
     voice::Voice,
 };
@@ -39,7 +46,21 @@ const SECOND_LOOK_TOLERANCE: f64 = 0.1;
 /// Requests accepted in a row without the name. Without a limit, a television
 /// could keep a conversation going by itself.
 const MAX_UNNAMED: u32 = 3;
-const TOOL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer than any tool waits to see its own effect.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Everything the orchestrator puts to work.
+pub struct Parts {
+    pub voice: Voice,
+    pub stt: Arc<dyn SpeechToText>,
+    pub input: Arc<dyn AudioInput>,
+    pub tools: Vec<Arc<dyn Tool>>,
+    pub audit: AuditLog,
+    pub config: Config,
+    pub config_file: PathBuf,
+    /// The user's pronunciations.
+    pub dictionary: PathBuf,
+}
 
 /// Decides what to do with everything that is heard.
 pub struct Orchestrator {
@@ -47,6 +68,8 @@ pub struct Orchestrator {
     stt: Arc<dyn SpeechToText>,
     input: Arc<dyn AudioInput>,
     tools: HashMap<String, Arc<dyn Tool>>,
+    audit: AuditLog,
+    dictionary: PathBuf,
     config: Config,
     matcher: WakeMatcher,
     rules: ConfirmationRules,
@@ -75,19 +98,31 @@ fn now() -> Instant {
 }
 
 impl Orchestrator {
-    pub fn new(
-        voice: Voice,
-        stt: Arc<dyn SpeechToText>,
-        input: Arc<dyn AudioInput>,
-        config: Config,
-        config_file: PathBuf,
-    ) -> Result<Self> {
-        let rename: Arc<dyn Tool> = Arc::new(RenameTool { config_file });
+    pub fn new(parts: Parts) -> Result<Self> {
+        let Parts {
+            voice,
+            stt,
+            input,
+            mut tools,
+            audit,
+            config,
+            config_file,
+            dictionary,
+        } = parts;
+        tools.push(Arc::new(RenameTool { config_file }));
+        tools.push(Arc::new(PronounceTool {
+            dictionary: dictionary.clone(),
+        }));
         Ok(Self {
             voice,
             stt,
             input,
-            tools: HashMap::from([(rename.spec().name, rename)]),
+            tools: tools
+                .into_iter()
+                .map(|tool| (tool.spec().name, tool))
+                .collect(),
+            audit,
+            dictionary,
             matcher: matcher(&config),
             rules: ConfirmationRules::new(&config.security.confirmation_words)?,
             config,
@@ -168,9 +203,10 @@ impl Orchestrator {
     }
 
     async fn on_deadline(&mut self) {
-        let expired = self.pending.take().is_some();
+        let expired = self.pending.take();
         self.enter(AssistantState::Idle);
-        if expired {
+        if let Some(awaiting) = expired {
+            self.record_answer(&awaiting, Stage::Expired);
             info!("confirmation expired");
             let user = &self.config.assistant.address_user_as;
             let text = format!("Não ouvi a confirmação, {user}. Cancelei.");
@@ -297,7 +333,7 @@ impl Orchestrator {
             self.respond(&format!("Pois não, {user}?")).await;
             return;
         }
-        match recognize(request) {
+        match controls::recognize(request) {
             Some(Control::Rename { name }) => {
                 self.propose(RenameTool::NAME, RenameTool::arguments(&name))
                     .await;
@@ -309,30 +345,90 @@ impl Orchestrator {
                 .await;
                 self.mute();
             }
-            // Until the next stage, what was understood is read back.
-            None => {
-                self.respond(&format!(
-                    "Entendi: {request}. Ainda não sei fazer isso, {user}."
-                ))
-                .await;
+            Some(Control::Pronounce { term, spoken }) => {
+                let args = PronounceTool::arguments(&term, &spoken);
+                self.propose(PronounceTool::NAME, args).await;
+            }
+            None => match commands::recognize(request) {
+                Some(command) => {
+                    let (tool, args) = tool_request(command);
+                    self.propose(tool, args).await;
+                }
+                // Until there is a language model, what was understood is read back.
+                None => {
+                    self.respond(&format!(
+                        "Entendi: {request}. Ainda não sei fazer isso, {user}."
+                    ))
+                    .await;
+                }
+            },
+        }
+    }
+
+    async fn propose(&mut self, name: &str, args: Value) {
+        let Some(tool) = self.tools.get(name).cloned() else {
+            error!(tool = name, "unknown tool");
+            self.respond_failure().await;
+            return;
+        };
+        let asked = args.clone();
+        let decision = tokio::time::timeout(TOOL_TIMEOUT, propose(tool.as_ref(), args))
+            .await
+            .unwrap_or(Err(ToolError::TimedOut));
+        match decision {
+            Ok(Decision::Approved(action)) => self.execute(action, Stage::Allowed).await,
+            Ok(Decision::NeedsConfirmation(pending)) => self.ask(pending).await,
+            Ok(Decision::Forbidden { reason }) => {
+                self.record(&AuditEntry {
+                    action: None,
+                    tool: name,
+                    args: &asked,
+                    stage: Stage::Forbidden,
+                    detail: Some(&reason),
+                });
+                self.respond_refusal(&reason).await;
+            }
+            // Nothing was done, because there was nothing to act on.
+            Err(ToolError::Refused(reason)) => self.respond_refusal(&reason).await,
+            Err(error) => {
+                error!(tool = name, %error, "could not prepare the action");
+                self.respond_failure().await;
             }
         }
     }
 
-    async fn propose(&mut self, tool: &str, args: Value) {
-        let Some(tool) = self.tools.get(tool).cloned() else {
-            error!(tool, "unknown tool");
-            return;
-        };
+    async fn respond_refusal(&mut self, reason: &str) {
         let user = &self.config.assistant.address_user_as;
-        match evaluate(tool.as_ref(), args) {
-            Decision::Approved(action) => self.execute(action).await,
-            Decision::NeedsConfirmation(pending) => self.ask(pending).await,
-            Decision::Forbidden { reason } => {
-                let text = format!("Não posso fazer isso, {user}: {reason}.");
-                self.respond(&text).await;
+        let text = format!("Não deu, {user}: {}.", reason.trim_end_matches('.'));
+        self.respond(&text).await;
+    }
+
+    async fn respond_failure(&mut self) {
+        let user = &self.config.assistant.address_user_as;
+        let text = format!("Não consegui concluir, {user}. Os detalhes estão no registro.");
+        self.respond(&text).await;
+    }
+
+    /// Returns whether the entry was written.
+    fn record(&self, entry: &AuditEntry<'_>) -> bool {
+        match self.audit.record(entry) {
+            Ok(()) => true,
+            Err(error) => {
+                error!(%error, "could not write to the audit log");
+                false
             }
         }
+    }
+
+    fn record_answer(&self, awaiting: &AwaitingAction, stage: Stage) {
+        let (tool, args) = awaiting.proposal();
+        self.record(&AuditEntry {
+            action: Some(awaiting.id().get()),
+            tool,
+            args,
+            stage,
+            detail: None,
+        });
     }
 
     async fn ask(&mut self, pending: PendingAction) {
@@ -379,8 +475,14 @@ impl Orchestrator {
             return;
         };
         let user = self.config.assistant.address_user_as.clone();
-        match awaiting.resolve(self.rules.read(spoken), heard_at) {
-            Resolution::Approved(action) => self.execute(action).await,
+        let reply = self.rules.read(spoken);
+        if heard_at >= awaiting.expires_at() {
+            self.record_answer(&awaiting, Stage::Expired);
+        } else if reply == Reply::Cancel {
+            self.record_answer(&awaiting, Stage::Cancelled);
+        }
+        match awaiting.resolve(reply, heard_at) {
+            Resolution::Approved(action) => self.execute(action, Stage::Confirmed).await,
             Resolution::Cancelled => self.respond(&format!("Cancelado, {user}.")).await,
             Resolution::Expired => {
                 self.respond(&format!("O prazo acabou, {user}. Cancelei."))
@@ -393,53 +495,98 @@ impl Orchestrator {
         }
     }
 
-    async fn execute(&mut self, action: ApprovedAction) {
-        let user = self.config.assistant.address_user_as.clone();
+    async fn execute(&mut self, action: ApprovedAction, approval: Stage) {
         let name = action.tool().to_owned();
         let Some(tool) = self.tools.get(&name).cloned() else {
             error!(tool = name, "unknown tool");
+            self.respond_failure().await;
             return;
         };
-        self.enter(AssistantState::Executing {
-            action_id: action.id(),
-        });
+        let (id, args) = (action.id(), action.args().clone());
+        let entry = |stage, detail| AuditEntry {
+            action: Some(id.get()),
+            tool: &name,
+            args: &args,
+            stage,
+            detail,
+        };
+        self.enter(AssistantState::Executing { action_id: id });
+        // Written before, because turning off the computer leaves no time after.
+        if !self.record(&entry(approval, None)) && approval == Stage::Confirmed {
+            self.respond_refusal("não consegui registrar a ação, então não a executei")
+                .await;
+            return;
+        }
+
         let context = ToolContext {
             timeout: TOOL_TIMEOUT,
             working_directory: PathBuf::from("/"),
         };
-        let text = match tool.execute(action, context).await {
+        let result = tokio::time::timeout(TOOL_TIMEOUT, tool.execute(action, context))
+            .await
+            .unwrap_or(Err(ToolError::TimedOut));
+        match result {
             Ok(ToolOutcome::Verified { data }) => {
                 info!(tool = name, "action completed");
-                self.describe_success(&name, &data)
+                self.record(&entry(Stage::Verified, None));
+                let text = self.describe_success(&name, &data);
+                self.respond(&text).await;
             }
-            Ok(ToolOutcome::Unverified { reason, .. }) => {
+            Ok(ToolOutcome::Unverified { data, reason }) => {
                 warn!(tool = name, reason, "action not verified");
-                format!("Fiz o pedido, {user}, mas não consegui verificar o resultado.")
+                self.record(&entry(Stage::Unverified, Some(&reason)));
+                let text = match data["summary"].as_str() {
+                    Some(summary) => self.address(summary),
+                    None => "Fiz o pedido, mas não consegui verificar o resultado.".to_owned(),
+                };
+                self.respond(&text).await;
             }
             Err(error) => {
                 error!(tool = name, %error, "action failed");
-                format!("Não consegui concluir, {user}. Os detalhes estão no registro.")
+                self.record(&entry(Stage::Failed, Some(&error.to_string())));
+                match error {
+                    ToolError::Refused(reason) => self.respond_refusal(&reason).await,
+                    _ => self.respond_failure().await,
+                }
             }
-        };
-        self.respond(&text).await;
+        }
     }
 
-    fn describe_success(&mut self, tool: &str, data: &Value) -> String {
-        let user = self.config.assistant.address_user_as.clone();
-        match data["name"].as_str() {
-            Some(name) if tool == RenameTool::NAME => {
-                self.config.assistant.name = name.to_owned();
-                self.config.assistant.aliases.clear();
-                self.matcher = matcher(&self.config);
-                format!("Pronto, {user}. Agora pode me chamar de {name}.")
-            }
-            _ => format!("Pronto, {user}."),
+    /// Adds the user's title to a short answer, where it sounds natural.
+    fn address(&self, summary: &str) -> String {
+        let user = &self.config.assistant.address_user_as;
+        match summary.strip_suffix('.') {
+            Some(sentence) if !sentence.contains(". ") => format!("{sentence}, {user}."),
+            _ => summary.to_owned(),
         }
+    }
+
+    /// Also applies at once what changed in the assistant itself.
+    fn describe_success(&mut self, tool: &str, data: &Value) -> String {
+        if tool == RenameTool::NAME
+            && let Some(name) = data["name"].as_str()
+        {
+            self.config.assistant.name = name.to_owned();
+            self.config.assistant.aliases.clear();
+            self.matcher = matcher(&self.config);
+            let user = &self.config.assistant.address_user_as;
+            return format!("Pronto, {user}. Agora pode me chamar de {name}.");
+        }
+        if tool == PronounceTool::NAME {
+            match load_pronunciations(&self.dictionary) {
+                Ok(terms) => self.voice.normalizer = Normalizer::new(terms),
+                Err(error) => error!(%error, "could not reload the pronunciations"),
+            }
+        }
+        self.address(data["summary"].as_str().unwrap_or("Pronto."))
     }
 
     /// Answers and stays available for a continuation.
     async fn respond(&mut self, text: &str) {
-        self.say(text).await;
+        // Some actions, such as suspending, leave nothing to be said.
+        if !text.is_empty() {
+            self.say(text).await;
+        }
         if self.unnamed_requests >= MAX_UNNAMED {
             self.unnamed_requests = 0;
             self.enter(AssistantState::Idle);

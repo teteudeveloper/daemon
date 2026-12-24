@@ -19,6 +19,7 @@ Desenvolvimento:
   say TEXTO      fala o texto; aceita --voice VOZ e --out ARQUIVO.wav
   voice-test     fala as 20 frases de avaliação; aceita --voice VOZ e --out PASTA
   hear ARQUIVO   transcreve um arquivo WAV
+  try PEDIDO     executa um pedido escrito; os que pedem confirmação só são descritos
   wake-test      ouve o microfone e mostra se o nome foi reconhecido
 "
     };
@@ -56,6 +57,10 @@ pub enum Command {
     #[cfg(feature = "dev-text")]
     Hear {
         files: Vec<PathBuf>,
+    },
+    #[cfg(feature = "dev-text")]
+    Try {
+        request: String,
     },
     #[cfg(feature = "dev-text")]
     WakeTest {
@@ -103,6 +108,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         #[cfg(feature = "dev-text")]
         "hear" => Command::Hear {
             files: args.map(PathBuf::from).collect(),
+        },
+        #[cfg(feature = "dev-text")]
+        "try" => match args.next() {
+            Some(text) => Command::Try {
+                request: text.to_string_lossy().into_owned(),
+            },
+            None => bail!("informe o pedido"),
         },
         #[cfg(feature = "dev-text")]
         "wake-test" => Command::WakeTest {

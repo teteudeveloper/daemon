@@ -2,13 +2,18 @@
 
 use std::{
     path::{Path, PathBuf},
-    time::Instant,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use daemon_actions::SystemRunner;
 use daemon_audio::Microphone;
+use daemon_brain::commands::recognize;
 use daemon_config::{Config, XdgPaths};
 use daemon_domain::{
+    action::{ToolContext, ToolOutcome},
+    approval::{Decision, propose},
     audio::AudioClip,
     language::Language,
     listening::SpeechEvent,
@@ -17,7 +22,7 @@ use daemon_domain::{
 use daemon_speech::Whisper;
 
 use crate::{
-    engines,
+    commands, engines,
     orchestrator::{matcher, second_look},
     voice::Voice,
 };
@@ -46,6 +51,44 @@ const PHRASES: [&str; 20] = [
     "O endereço IP desta máquina é 192.168.0.10.",
     "Não tenho certeza, senhor Carlos. Prefiro verificar antes de responder.",
 ];
+
+/// Runs a written request. What needs confirmation is described but never done.
+pub async fn try_request(config: &Config, request: &str) -> Result<()> {
+    let Some(command) = recognize(request) else {
+        bail!("pedido não reconhecido pelos comandos diretos");
+    };
+    let started = Instant::now();
+    let paths = XdgPaths::from_env()?;
+    let tools = engines::tools(
+        &engines::boundaries(config, &paths),
+        &Arc::new(SystemRunner),
+    );
+    let (name, args) = commands::request(command);
+    println!("{name} {args}");
+    let tool = tools
+        .iter()
+        .find(|tool| tool.spec().name == name)
+        .context("ferramenta inexistente")?;
+    match propose(tool.as_ref(), args).await? {
+        Decision::Approved(action) => {
+            println!("livre: {}", action.args());
+            let context = ToolContext {
+                timeout: Duration::from_secs(15),
+                working_directory: PathBuf::from("/"),
+            };
+            let (kind, data) = match tool.execute(action, context).await? {
+                ToolOutcome::Verified { data } => ("verificado", data),
+                ToolOutcome::Unverified { data, .. } => ("não verificado", data),
+            };
+            println!("{kind} em {:?}: {data}", started.elapsed());
+        }
+        Decision::NeedsConfirmation(pending) => {
+            println!("pede confirmação, não executado: {}", pending.description());
+        }
+        Decision::Forbidden { reason } => println!("recusado: {reason}"),
+    }
+    Ok(())
+}
 
 pub async fn say(
     config: &Config,
