@@ -58,6 +58,9 @@ pub enum ToolOutcome {
 pub enum ToolError {
     #[error("a aprovação era para \"{approved}\", não para \"{requested}\"")]
     WrongTool { approved: String, requested: String },
+    /// The reason is said to the user as it is.
+    #[error("{0}")]
+    Refused(String),
     #[error("argumentos inválidos: {0}")]
     InvalidArguments(String),
     #[error("a ação passou do tempo limite")]
@@ -69,6 +72,13 @@ pub enum ToolError {
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
+
+    /// Turns what was asked, such as the spoken name of an application, into the
+    /// exact target. The risk, the confirmation and the execution all use the
+    /// result, so the target cannot change along the way.
+    async fn resolve(&self, args: Value) -> Result<Value, ToolError> {
+        Ok(args)
+    }
 
     /// When in doubt, implementations must return [`Risk::Confirm`].
     fn assess(&self, args: &Value) -> Risk;

@@ -1,6 +1,6 @@
 //! Finds the assistant's name in a transcript and judges candidate names.
 
-use crate::text::fold;
+use crate::text::{fold, similarity};
 
 /// Recognizes the name despite spelling variations.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,30 +75,6 @@ impl WakeMatcher {
 
 fn compact(text: &str) -> String {
     fold(text).replace(' ', "")
-}
-
-/// 1.0 for equal words, 0.0 for entirely different ones.
-fn similarity(a: &str, b: &str) -> f64 {
-    let longest = a.chars().count().max(b.chars().count());
-    if longest == 0 {
-        return 0.0;
-    }
-    1.0 - edit_distance(a, b) as f64 / longest as f64
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, from) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, to) in b.iter().enumerate() {
-            let substitution = diagonal + usize::from(from != *to);
-            diagonal = row[j + 1];
-            row[j + 1] = substitution.min(row[j] + 1).min(diagonal + 1);
-        }
-    }
-    row[b.len()]
 }
 
 /// Why a name may cause trouble. The user can still choose it.

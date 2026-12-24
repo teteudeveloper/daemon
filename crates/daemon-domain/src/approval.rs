@@ -12,7 +12,7 @@ use crate::{
 
 /// Proof that one action, with these exact arguments, may run once.
 ///
-/// It cannot be built elsewhere nor cloned, and reading its arguments consumes it:
+/// It cannot be built elsewhere nor cloned, and using it consumes it:
 ///
 /// ```compile_fail
 /// fn reuse(action: daemon_domain::approval::ApprovedAction) {
@@ -42,6 +42,11 @@ impl ApprovedAction {
         &self.tool
     }
 
+    /// What was approved, for the record.
+    pub fn args(&self) -> &Value {
+        &self.args
+    }
+
     /// Hands over the arguments, only to the tool they were approved for.
     pub fn into_args_for(self, tool: &str) -> Result<Value, ToolError> {
         if self.tool == tool {
@@ -60,6 +65,11 @@ pub enum Decision {
     Approved(ApprovedAction),
     NeedsConfirmation(PendingAction),
     Forbidden { reason: String },
+}
+
+/// Finds the exact target of a request and classifies it.
+pub async fn propose(tool: &dyn Tool, args: Value) -> Result<Decision, ToolError> {
+    Ok(evaluate(tool, tool.resolve(args).await?))
 }
 
 /// Classifies a proposal. Every new proposal, even an identical one, starts over.
@@ -130,6 +140,11 @@ pub enum Resolution {
 impl AwaitingAction {
     pub fn id(&self) -> ActionId {
         self.action.id
+    }
+
+    /// What is being asked, for the record. It is not an approval.
+    pub fn proposal(&self) -> (&str, &Value) {
+        (&self.action.tool, &self.action.args)
     }
 
     pub fn expires_at(&self) -> Instant {
