@@ -4,7 +4,9 @@
 
 [assistant]
 name = "Daemon"
-aliases = ["deimon", "dimon", "demon"]   # formas como o nome costuma ser transcrito
+# Formas como o nome costuma ser transcrito. Veja as suas com o
+# comando de teste `wake-test`, descrito em docs/architecture.md.
+aliases = ["deimon", "daimon", "dimon", "demon", "deemon", "damon", "jimon", "jemon", "gmon", "edimon"]
 address_user_as = "senhor Carlos"
 default_language = "pt-BR"               # pt-BR, en, es ou it
 follow_up_seconds = 8                    # tempo para continuar sem repetir o nome

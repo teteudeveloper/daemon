@@ -1,18 +1,26 @@
 mod cli;
+mod control;
 #[cfg(feature = "dev-text")]
 mod dev;
-#[cfg(any(test, feature = "dev-text"))]
+mod engines;
+mod orchestrator;
+mod rename;
 mod voice;
 
-use std::{env, io, path::PathBuf, process::ExitCode};
+use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc};
 
 use anyhow::{Context, Result};
+use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use crate::cli::Command;
+use crate::{
+    cli::Command,
+    control::{ControlCommand, ControlServer},
+    orchestrator::Orchestrator,
+};
 
 fn main() -> ExitCode {
     match dispatch() {
@@ -34,15 +42,28 @@ fn dispatch() -> Result<()> {
         }
         Command::Run { config } => {
             init_logging()?;
+            let paths = XdgPaths::from_env()?;
+            let file = config.clone().unwrap_or_else(|| paths.config_file());
             let (config, origin) = load_config(config)?;
             info!(%origin, "configuration loaded");
-            serve(&config)?;
+            serve(config, file, &paths)?;
+        }
+        Command::Control(command) => send_control(command)?,
+        #[cfg(feature = "dev-text")]
+        Command::Hear { files } => {
+            init_logging()?;
+            block_on(dev::hear(&load_config(None)?.0, &files))?;
+        }
+        #[cfg(feature = "dev-text")]
+        Command::WakeTest { config } => {
+            init_logging()?;
+            block_on(dev::test_wake(&load_config(config)?.0))?;
         }
         #[cfg(feature = "dev-text")]
         Command::Say { text, options } => {
             init_logging()?;
             let (config, _) = load_config(options.config)?;
-            speak(dev::say(
+            block_on(dev::say(
                 &config,
                 options.voice.as_deref(),
                 options.out.as_deref(),
@@ -53,7 +74,7 @@ fn dispatch() -> Result<()> {
         Command::VoiceTest { options } => {
             init_logging()?;
             let (config, _) = load_config(options.config)?;
-            speak(dev::test_voice(
+            block_on(dev::test_voice(
                 &config,
                 options.voice.as_deref(),
                 options.out.as_deref(),
@@ -65,8 +86,8 @@ fn dispatch() -> Result<()> {
 
 #[cfg(feature = "dev-text")]
 #[tokio::main]
-async fn speak(speech: impl Future<Output = Result<()>>) -> Result<()> {
-    speech.await
+async fn block_on(task: impl Future<Output = Result<()>>) -> Result<()> {
+    task.await
 }
 
 /// A missing file is fine at the default location, but not when asked for by name.
@@ -94,8 +115,8 @@ fn init_logging() -> Result<()> {
         Ok(value) => {
             EnvFilter::try_new(&value).with_context(|| format!("DAEMON_LOG inválido: {value}"))?
         }
-        // ONNX Runtime reports every memory allocation at the info level.
-        Err(env::VarError::NotPresent) => EnvFilter::new("info,ort=warn"),
+        // The model libraries report every internal detail at the info level.
+        Err(env::VarError::NotPresent) => EnvFilter::new("info,ort=warn,whisper_rs=warn"),
         Err(error) => return Err(error).context("DAEMON_LOG inválido"),
     };
     tracing_subscriber::fmt()
@@ -105,17 +126,38 @@ fn init_logging() -> Result<()> {
     Ok(())
 }
 
+#[tokio::main(flavor = "current_thread")]
+async fn send_control(command: ControlCommand) -> Result<()> {
+    control::send(&XdgPaths::from_env()?.control_socket(), command).await
+}
+
 #[tokio::main]
-async fn serve(config: &Config) -> Result<()> {
+async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result<()> {
     let mut terminate =
         signal(SignalKind::terminate()).context("não foi possível observar o SIGTERM")?;
     let mut interrupt =
         signal(SignalKind::interrupt()).context("não foi possível observar o SIGINT")?;
-    info!(
-        name = %config.assistant.name,
-        "service started; speech, listening and actions are not part of this version yet"
-    );
+    // First, so a second instance ends before loading any model.
+    let (_server, mut controls) = ControlServer::start(paths.control_socket()).await?;
+
+    let environment = engines::onnx_environment()?;
+    let (voice, transcriber) = tokio::try_join!(
+        engines::voice(&config, paths, &environment, None),
+        engines::transcriber(&config, paths),
+    )?;
+    let vad_model = paths.models_dir().join("silero/silero_vad.onnx");
+    let (microphone, mut events) = Microphone::start(environment, vad_model)?;
+
+    info!(name = %config.assistant.name, "listening");
+    let mut orchestrator = Orchestrator::new(
+        voice,
+        Arc::new(transcriber),
+        Arc::new(microphone),
+        config,
+        config_file,
+    )?;
     tokio::select! {
+        result = orchestrator.run(&mut events, &mut controls) => result?,
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
     }

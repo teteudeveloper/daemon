@@ -2,6 +2,8 @@ use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
+use crate::control::ControlCommand;
+
 #[cfg(not(feature = "dev-text"))]
 macro_rules! dev_usage {
     () => {
@@ -16,6 +18,8 @@ macro_rules! dev_usage {
 Desenvolvimento:
   say TEXTO      fala o texto; aceita --voice VOZ e --out ARQUIVO.wav
   voice-test     fala as 20 frases de avaliação; aceita --voice VOZ e --out PASTA
+  hear ARQUIVO   transcreve um arquivo WAV
+  wake-test      ouve o microfone e mostra se o nome foi reconhecido
 "
     };
 }
@@ -28,6 +32,8 @@ Uso: daemond <comando> [--config ARQUIVO]
 
 Comandos:
   run            inicia o serviço
+  mute           faz o serviço parar de ouvir e libera o microfone
+  unmute         faz o serviço voltar a ouvir
   check-config   valida a configuração e sai
   help           mostra esta ajuda
   version        mostra a versão
@@ -44,6 +50,15 @@ pub enum Command {
         config: Option<PathBuf>,
     },
     CheckConfig {
+        config: Option<PathBuf>,
+    },
+    Control(ControlCommand),
+    #[cfg(feature = "dev-text")]
+    Hear {
+        files: Vec<PathBuf>,
+    },
+    #[cfg(feature = "dev-text")]
+    WakeTest {
         config: Option<PathBuf>,
     },
     #[cfg(feature = "dev-text")]
@@ -81,6 +96,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             config: options(args, false)?.config,
         },
         "check-config" => Command::CheckConfig {
+            config: options(args, false)?.config,
+        },
+        "mute" => Command::Control(ControlCommand::Mute),
+        "unmute" => Command::Control(ControlCommand::Unmute),
+        #[cfg(feature = "dev-text")]
+        "hear" => Command::Hear {
+            files: args.map(PathBuf::from).collect(),
+        },
+        #[cfg(feature = "dev-text")]
+        "wake-test" => Command::WakeTest {
             config: options(args, false)?.config,
         },
         #[cfg(feature = "dev-text")]

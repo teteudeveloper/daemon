@@ -1,14 +1,26 @@
-//! Commands that speak typed text, to evaluate the voice during development.
+//! Commands to evaluate the voice and the hearing during development.
 
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use anyhow::{Context, Result};
-use daemon_audio::Speaker;
-use daemon_config::{Config, XdgPaths, load_pronunciations};
-use daemon_domain::{normalize::Normalizer, speech::VoiceId};
-use daemon_speech::{Kokoro, KokoroSettings};
+use daemon_audio::Microphone;
+use daemon_config::{Config, XdgPaths};
+use daemon_domain::{
+    audio::AudioClip,
+    language::Language,
+    listening::SpeechEvent,
+    speech::{SpeechToText, SttHint, SttPass},
+};
+use daemon_speech::Whisper;
 
-use crate::voice::Voice;
+use crate::{
+    engines,
+    orchestrator::{matcher, second_look},
+    voice::Voice,
+};
 
 /// Covers what the first stage must read well: numbers, times, acronyms and
 /// English terms.
@@ -34,9 +46,6 @@ const PHRASES: [&str; 20] = [
     "O endereço IP desta máquina é 192.168.0.10.",
     "Não tenho certeza, senhor Carlos. Prefiro verificar antes de responder.",
 ];
-
-/// Leaves room for the rest of the system on a busy machine.
-const THREADS: usize = 6;
 
 pub async fn say(
     config: &Config,
@@ -75,27 +84,72 @@ pub async fn test_voice(config: &Config, voice: Option<&str>, out: Option<&Path>
 }
 
 async fn open(config: &Config, voice: Option<&str>) -> Result<Voice> {
+    let environment = engines::onnx_environment()?;
+    engines::voice(config, &XdgPaths::from_env()?, &environment, voice).await
+}
+
+/// What each model understood from a clip, and whether it was the name.
+async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result<bool> {
+    let first_look = matcher(config);
+    let second_look = second_look(config, &first_look);
+    let mut called = true;
+    for (pass, matcher) in [(SttPass::Wake, first_look), (SttPass::Full, second_look)] {
+        let started = Instant::now();
+        let hint = SttHint {
+            pass,
+            default_language: Language::from_tag(&config.assistant.default_language),
+            assistant_name: Some(config.assistant.name.clone()),
+        };
+        let transcript = whisper.transcribe(clip.clone(), hint).await?;
+        let found = matcher.find(&transcript.text).is_some();
+        // As in the service, both models must agree.
+        called &= found;
+        println!(
+            "  {pass:?}: {} [{} {:.2}, {} ms] {}",
+            if found { "NOME" } else { "----" },
+            transcript.language,
+            transcript.language_confidence,
+            started.elapsed().as_millis(),
+            transcript.text
+        );
+    }
+    Ok(called)
+}
+
+pub async fn hear(config: &Config, files: &[PathBuf]) -> Result<()> {
+    let whisper = engines::transcriber(config, &XdgPaths::from_env()?).await?;
+    let mut called = 0;
+    for file in files {
+        println!("{}", file.display());
+        let mut reader = hound::WavReader::open(file)?;
+        let samples = reader
+            .samples::<i16>()
+            .map(|sample| sample.map(|sample| f32::from(sample) / f32::from(i16::MAX)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let clip = AudioClip::new(samples, reader.spec().sample_rate)?;
+        called += usize::from(examine(config, &whisper, &clip).await?);
+    }
+    println!("nome reconhecido em {called} de {}", files.len());
+    Ok(())
+}
+
+pub async fn test_wake(config: &Config) -> Result<()> {
     let paths = XdgPaths::from_env()?;
-    let id = match voice {
-        Some(voice) => voice,
-        None => config
-            .tts
-            .voices
-            .get("pt-BR")
-            .context("nenhuma voz em português está configurada")?,
-    };
-    let tts = Kokoro::load(KokoroSettings {
-        directory: paths.models_dir().join("kokoro"),
-        speed: config.tts.speed,
-        threads: THREADS,
-    })
-    .await?;
-    Ok(Voice {
-        normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
-        tts: Arc::new(tts),
-        output: Arc::new(Speaker::new()?),
-        id: VoiceId(id.to_owned()),
-    })
+    let whisper = engines::transcriber(config, &paths).await?;
+    let (_microphone, mut events) = Microphone::start(
+        engines::onnx_environment()?,
+        paths.models_dir().join("silero/silero_vad.onnx"),
+    )?;
+    println!("Pode falar. Ctrl+C encerra.");
+    let (mut called, mut total) = (0, 0);
+    while let Some(event) = events.recv().await {
+        if let SpeechEvent::Finished { clip, .. } = event {
+            total += 1;
+            called += usize::from(examine(config, &whisper, &clip).await?);
+            println!("nome reconhecido em {called} de {total}");
+        }
+    }
+    Ok(())
 }
 
 async fn write_wav(voice: &Voice, text: &str, file: &Path) -> Result<()> {
@@ -139,6 +193,8 @@ async fn write_wav(voice: &Voice, text: &str, file: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use daemon_domain::normalize::Normalizer;
+
     use super::*;
 
     #[test]
