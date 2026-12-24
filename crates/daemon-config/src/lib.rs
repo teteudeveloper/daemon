@@ -4,6 +4,7 @@
 mod merge;
 mod paths;
 mod pronunciation;
+mod save;
 mod schema;
 mod validate;
 
@@ -14,6 +15,7 @@ use std::{
 
 pub use paths::{HomeNotFound, XdgPaths};
 pub use pronunciation::{load_pronunciations, parse_pronunciations};
+pub use save::save_assistant_name;
 pub use schema::{Assistant, Config, Llm, Memory, Security, Stt, Tts, Wake};
 
 /// The documented file shipped with the project is the single source of defaults.
@@ -45,6 +47,8 @@ impl fmt::Display for Problem {
 pub enum ConfigError {
     #[error("não foi possível ler {}: {source}", path.display())]
     Read { path: PathBuf, source: io::Error },
+    #[error("não foi possível gravar {}: {source}", path.display())]
+    Write { path: PathBuf, source: io::Error },
     #[error("o arquivo não é um TOML válido:\n{0}")]
     Syntax(String),
     #[error("a configuração tem problemas:{}", list(.0))]

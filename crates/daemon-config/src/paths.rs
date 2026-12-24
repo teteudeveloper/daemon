@@ -12,6 +12,7 @@ pub struct XdgPaths {
     home: PathBuf,
     config_dir: PathBuf,
     data_dir: PathBuf,
+    runtime_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -34,7 +35,10 @@ impl XdgPaths {
         let home = absolute("HOME").ok_or(HomeNotFound)?;
         let config = absolute("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         let data = absolute("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+        // Every systemd session has a runtime directory; the fallback is for others.
+        let runtime = absolute("XDG_RUNTIME_DIR").unwrap_or_else(|| data.join(APP_DIR));
         Ok(Self {
+            runtime_dir: runtime.join(APP_DIR),
             config_dir: config.join(APP_DIR),
             data_dir: data.join(APP_DIR),
             home,
@@ -51,6 +55,11 @@ impl XdgPaths {
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// Where the running service can be reached.
+    pub fn control_socket(&self) -> PathBuf {
+        self.runtime_dir.join("control.sock")
     }
 
     pub fn config_file(&self) -> PathBuf {
