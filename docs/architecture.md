@@ -8,11 +8,11 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 |---|---|---|
 | `daemon-domain` | tipos, estados, contratos, aprovação de ações e normalização de texto | em uso |
 | `daemon-config` | configuração, dicionário de pronúncia e pastas XDG | em uso |
-| `daemond` | montagem e ponto de entrada | escuta, confirma, executa comandos diretos e responde |
+| `daemond` | montagem e ponto de entrada | escuta, confirma, executa e responde |
 | `daemon-speech` | voz com Kokoro; transcrição com Whisper | em uso |
 | `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
 | `daemon-actions` | ferramentas e auditoria | em uso; comando livre e pacotes na etapa 6 |
-| `daemon-brain` | comandos diretos e IA | comandos diretos prontos; IA na etapa 4 |
+| `daemon-brain` | comandos diretos e IA | em uso |
 | `daemon-memory` | conversas e memória permanente | etapa 5 |
 | `daemon-ipc`, `daemon-orb` | indicador visual | etapa 7 |
 
@@ -47,6 +47,7 @@ microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whi
                                                                                    └─ com o nome ─► fala inteira ─► Whisper principal (GPU) ─► pedido
 ```
 
+- A transcrição começa já na primeira pausa e é refeita se a pessoa continuar falando.
 - Durante uma continuação ou confirmação, o nome não é exigido.
 - Sem placa de vídeo dedicada, o modelo principal roda no processador, bem mais devagar.
 - `daemond mute` libera o microfone e `daemond unmute` volta a ouvir, por um socket só do usuário. "Para de ouvir" faz o mesmo que `mute`.
@@ -55,7 +56,13 @@ microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whi
 
 ```
 pedido ─► controles do assistente ─► comandos diretos ─► ferramenta ─► registro ─► execução ─► verificação ─► resposta
+                                            │
+                                            └─ não reconhecido ─► IA local ◄─► ferramentas (mesmas regras) ─► resposta, frase a frase
 ```
+
+- A IA só propõe. Risco, confirmação e registro são os mesmos dos comandos diretos.
+- Sem o Ollama, os comandos diretos continuam funcionando e o Daemon avisa que a IA não respondeu.
+- As instruções da IA ficam em [config/prompts/system.md](../config/prompts/system.md) e são embutidas no binário.
 
 - As ferramentas usam `wpctl`, MPRIS, `systemd-logind`, `systemd-run`, `xdg-open` e `gio trash`.
 - Os aplicativos abrem em uma unidade própria e continuam abertos se o Daemon parar.
@@ -74,9 +81,11 @@ O arquivo do usuário é aplicado sobre [config/daemon.toml](../config/daemon.to
 Pacotes no Arch e derivados, e os modelos, baixados para `~/.local/share/daemon/models`:
 
 ```
-sudo pacman -S --needed rustup espeak-ng cmake clang vulkan-headers vulkan-icd-loader spirv-headers shaderc
+sudo pacman -S --needed rustup espeak-ng cmake clang vulkan-headers vulkan-icd-loader spirv-headers shaderc ollama-cuda
 rustup default stable
 ./scripts/download-models.sh
+sudo systemctl enable --now ollama
+ollama pull qwen3:4b-instruct
 ```
 
 Para ouvir a voz (a feature `dev-text` não faz parte do produto):
@@ -87,10 +96,11 @@ cargo run -p daemond --features dev-text -- voice-test --voice pm_santa
 cargo run -p daemond --features dev-text -- say "São 14:30, senhor Carlos."
 ```
 
-Para experimentar um pedido sem falar (os que pedem confirmação são só descritos, nunca executados):
+Para experimentar um pedido sem falar (os que pedem confirmação são só descritos; os outros são executados de verdade):
 
 ```
 cargo run -p daemond --features dev-text -- try "que horas são"
+cargo run -p daemond --features dev-text -- try "acha o PDF mais recente" "agora abre ele"
 ```
 
 Para ver o que é entendido do microfone, sem gravar nada, ou de arquivos WAV de 16 kHz:
