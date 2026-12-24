@@ -9,5 +9,5 @@
 - **A confirmação continua fora do modelo:** cada chamada passa pelas mesmas regras de risco dos comandos diretos. Depois do "confirmo", o modelo continua o que faltava; se o usuário cancelar, o resto do plano é abandonado.
 - **Argumentos conferidos:** os que não seguem o esquema da ferramenta são devolvidos ao modelo uma vez. No segundo erro, o Daemon pede que o usuário reformule.
 - **Data nas instruções, hora na ferramenta:** o Ollama reaproveita as instruções já lidas enquanto elas não mudam. Com a hora no texto, tudo seria relido a cada minuto.
-- **Conversa só na memória RAM:** o modelo recebe até seis trocas recentes, esquecidas após dez minutos sem uso. A memória permanente é da etapa 5.
+- **Conversa só na memória RAM:** o modelo recebe até seis trocas recentes, esquecidas após dez minutos sem uso. A memória permanente está na [0010](0010-memoria-e-idiomas.md).
 - **Transcrição durante a pausa:** a fala só termina após 0,7 segundo de silêncio, mas a transcrição começa em 0,3. Se a pessoa continuar, o rascunho é descartado. O nome também é procurado mais cedo, e frases curtas não passam pela detecção de idioma.

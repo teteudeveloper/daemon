@@ -13,7 +13,7 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 | `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
 | `daemon-actions` | ferramentas e auditoria | em uso; comando livre e pacotes na etapa 6 |
 | `daemon-brain` | comandos diretos e IA | em uso |
-| `daemon-memory` | conversas e memória permanente | etapa 5 |
+| `daemon-memory` | conversas e memória permanente em SQLite | em uso |
 | `daemon-ipc`, `daemon-orb` | indicador visual | etapa 7 |
 
 Cada crate é criado quando tiver conteúdo real. `daemon-domain` não depende de nenhum outro crate do projeto; os adaptadores dependem dele e nunca uns dos outros; só `daemond` conhece todos.
@@ -68,13 +68,23 @@ pedido ─► controles do assistente ─► comandos diretos ─► ferramenta 
 - Os aplicativos abrem em uma unidade própria e continuam abertos se o Daemon parar.
 - Toda ação fica em `~/.local/share/daemon/audit.jsonl`, legível só pelo usuário e sem senhas ou tokens.
 
+## Memória
+
+```
+"lembra que..." ─► filtro de segredos ─► SQLite
+fim da conversa ─► IA propõe ─► código confere com o que foi dito ─► filtro de segredos ─► SQLite
+pedido ─► memórias relacionadas ─► IA local
+```
+
+A conversa termina após dez minutos sem uso, com "nova conversa" ou quando o serviço para. As regras estão na [decisão 0010](decisions/0010-memoria-e-idiomas.md).
+
 ## Configuração
 
 O arquivo do usuário é aplicado sobre [config/daemon.toml](../config/daemon.toml), a única fonte dos valores padrão, embutida no binário. Campos desconhecidos são recusados e os valores inválidos são listados juntos.
 
 ## Privacidade nos logs
 
-`Transcript` e `AudioClip` não mostram o conteúdo ao serem formatados para log.
+`Transcript`, `AudioClip` e as memórias não mostram o conteúdo ao serem formatados para log.
 
 ## Desenvolvimento
 
