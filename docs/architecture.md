@@ -14,9 +14,10 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 | `daemon-actions` | ferramentas, comando livre, pacotes e auditoria | em uso |
 | `daemon-brain` | comandos diretos e IA | em uso |
 | `daemon-memory` | conversas e memória permanente em SQLite | em uso |
-| `daemon-ipc`, `daemon-orb` | indicador visual | etapa 7 |
+| `daemon-ipc` | protocolo do socket local, usado pelo serviço, pelo indicador e pelos comandos | em uso |
+| `daemon-orb` | indicador visual, em um processo separado | em uso |
 
-Cada crate é criado quando tiver conteúdo real. `daemon-domain` não depende de nenhum outro crate do projeto; os adaptadores dependem dele e nunca uns dos outros; só `daemond` conhece todos.
+Cada crate é criado quando tiver conteúdo real. `daemon-domain` não depende de nenhum outro crate do projeto; os adaptadores dependem dele e nunca uns dos outros; só `daemond` conhece todos. `daemon-orb` conhece apenas o `daemon-ipc`.
 
 ## Garantias dadas pelo compilador
 
@@ -79,6 +80,16 @@ pedido ─► memórias relacionadas ─► IA local
 ```
 
 A conversa termina após dez minutos sem uso, com "nova conversa" ou quando o serviço para. As regras estão na [decisão 0010](decisions/0010-memoria-e-idiomas.md).
+
+## Indicador e sessão
+
+```
+systemd --user ─► daemond ─► socket local ─► daemon-orb (olhos no canto da tela)
+                     ▲
+ícone do menu ─► daemond open, mute ou unmute
+```
+
+O serviço publica o estado a cada mudança, e o indicador o desenha. Se um dos dois cair, o outro continua e o systemd reinicia o que caiu. As regras estão na [decisão 0012](decisions/0012-indicador-e-instalacao.md), e as instruções de uso, no [README](../README.md).
 
 ## Configuração
 
