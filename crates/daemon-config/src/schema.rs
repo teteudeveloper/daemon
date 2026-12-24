@@ -1,0 +1,161 @@
+use std::{collections::BTreeMap, path::PathBuf};
+
+use serde::Deserialize;
+
+use crate::paths::{XdgPaths, expand_home};
+
+/// Validated configuration. Obtain it through [`Config::load`] or [`Config::parse`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Config {
+    pub assistant: Assistant,
+    pub wake: Wake,
+    pub stt: Stt,
+    pub tts: Tts,
+    pub llm: Llm,
+    pub security: Security,
+    pub memory: Memory,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assistant {
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub address_user_as: String,
+    pub default_language: String,
+    pub follow_up_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wake {
+    pub similarity_threshold: f64,
+    pub max_word_position: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stt {
+    pub wake_model: String,
+    pub main_model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tts {
+    pub speed: f64,
+    /// Voice by language tag.
+    pub voices: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Llm {
+    pub endpoint: String,
+    pub model: String,
+    pub max_tool_calls: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Security {
+    pub confirmation_seconds: u64,
+    pub confirmation_words: Vec<String>,
+    allowed_directories: Vec<String>,
+    excluded_directories: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Memory {
+    pub conversation_idle_minutes: u64,
+}
+
+/// Credentials and browser profiles, relative to the home directory. They stay
+/// protected whatever the user's file says.
+const ALWAYS_EXCLUDED: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".password-store",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".cargo/credentials.toml",
+    ".mozilla",
+    ".thunderbird",
+    ".var/app",
+    ".config/mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/vivaldi",
+    ".config/opera",
+    ".config/gh",
+    ".config/gcloud",
+    ".config/git/credentials",
+    ".config/rclone",
+    ".config/Bitwarden",
+    ".config/1Password",
+    ".config/keepassxc",
+    ".local/share/keyrings",
+    ".local/share/kwalletd",
+];
+
+impl Security {
+    pub(crate) fn allowed_entries(&self) -> &[String] {
+        &self.allowed_directories
+    }
+
+    pub(crate) fn excluded_entries(&self) -> &[String] {
+        &self.excluded_directories
+    }
+
+    pub fn allowed_directories(&self, paths: &XdgPaths) -> Vec<PathBuf> {
+        self.allowed_directories
+            .iter()
+            .map(|entry| expand_home(entry, paths.home()))
+            .collect()
+    }
+
+    /// The user's exclusions, plus credentials and the assistant's own files.
+    pub fn excluded_directories(&self, paths: &XdgPaths) -> Vec<PathBuf> {
+        let mut excluded: Vec<PathBuf> = self
+            .excluded_directories
+            .iter()
+            .map(|entry| expand_home(entry, paths.home()))
+            .chain(ALWAYS_EXCLUDED.iter().map(|entry| paths.home().join(entry)))
+            .chain([paths.config_dir().to_owned(), paths.data_dir().to_owned()])
+            .collect();
+        excluded.sort();
+        excluded.dedup();
+        excluded
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_stay_excluded_even_if_the_user_clears_the_list() {
+        let config = Config::parse("[security]\nexcluded_directories = []").unwrap();
+        let paths = XdgPaths::resolve(|name| (name == "HOME").then(|| "/home/x".into())).unwrap();
+        let excluded = config.security.excluded_directories(&paths);
+        for path in [
+            "/home/x/.ssh",
+            "/home/x/.local/share/keyrings",
+            "/home/x/.config/daemon",
+            "/home/x/.local/share/daemon",
+        ] {
+            assert!(excluded.contains(&PathBuf::from(path)), "{path}");
+        }
+    }
+}

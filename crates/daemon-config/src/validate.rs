@@ -1,0 +1,224 @@
+use std::{
+    fmt::Display,
+    ops::RangeInclusive,
+    path::{Component, Path},
+};
+
+use daemon_domain::{approval::ConfirmationRules, language::Language};
+use url::{Host, Url};
+
+use crate::{Config, Problem};
+
+/// Hard ceiling of tool calls per request, set by the specification.
+const MAX_TOOL_CALLS: u64 = 6;
+
+pub(crate) fn check(config: &Config) -> Vec<Problem> {
+    let mut problems = Problems::default();
+    check_assistant(config, &mut problems);
+    check_wake(config, &mut problems);
+    check_stt(config, &mut problems);
+    check_tts(config, &mut problems);
+    check_llm(config, &mut problems);
+    check_security(config, &mut problems);
+    problems.range(
+        "memory.conversation_idle_minutes",
+        config.memory.conversation_idle_minutes,
+        1..=1440,
+    );
+    problems.0
+}
+
+#[derive(Default)]
+struct Problems(Vec<Problem>);
+
+impl Problems {
+    fn add(&mut self, field: impl Into<String>, message: impl Into<String>) {
+        self.0.push(Problem::new(field, message));
+    }
+
+    fn range<T: PartialOrd + Display>(&mut self, field: &str, value: T, range: RangeInclusive<T>) {
+        if !range.contains(&value) {
+            let (min, max) = (range.start(), range.end());
+            self.add(
+                field,
+                format!("deve ficar entre {min} e {max}, mas é {value}"),
+            );
+        }
+    }
+}
+
+fn check_assistant(config: &Config, problems: &mut Problems) {
+    let assistant = &config.assistant;
+    if !is_speakable_name(&assistant.name) {
+        problems.add("assistant.name", NAME_RULE);
+    }
+    if !assistant
+        .aliases
+        .iter()
+        .all(|alias| is_speakable_name(alias))
+    {
+        problems.add("assistant.aliases", format!("cada variação {NAME_RULE}"));
+    }
+    if assistant.address_user_as.trim().is_empty() {
+        problems.add("assistant.address_user_as", "não pode ficar vazio");
+    }
+    let language = Language::from_tag(&assistant.default_language);
+    if !config
+        .tts
+        .voices
+        .keys()
+        .any(|tag| language.has_voice() && Language::from_tag(tag) == language)
+    {
+        problems.add(
+            "assistant.default_language",
+            format!("não há voz para \"{}\"", assistant.default_language),
+        );
+    }
+    problems.range(
+        "assistant.follow_up_seconds",
+        assistant.follow_up_seconds,
+        1..=60,
+    );
+}
+
+const NAME_RULE: &str = "deve ter ao menos duas letras e só letras, espaços ou hífens";
+
+fn is_speakable_name(name: &str) -> bool {
+    name.chars().filter(|c| c.is_alphabetic()).count() >= 2
+        && name
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-'))
+}
+
+fn check_wake(config: &Config, problems: &mut Problems) {
+    let threshold = config.wake.similarity_threshold;
+    // Zero would accept any word as the name. NaN fails both comparisons.
+    if !(0.0..=1.0).contains(&threshold) || threshold == 0.0 {
+        problems.add(
+            "wake.similarity_threshold",
+            format!("deve ser maior que 0 e no máximo 1, mas é {threshold}"),
+        );
+    }
+    problems.range(
+        "wake.max_word_position",
+        config.wake.max_word_position,
+        1..=10,
+    );
+}
+
+fn check_stt(config: &Config, problems: &mut Problems) {
+    for (field, model) in [
+        ("stt.wake_model", &config.stt.wake_model),
+        ("stt.main_model", &config.stt.main_model),
+    ] {
+        // The name becomes part of a file name, so it cannot carry a path.
+        let valid = !model.is_empty()
+            && !model.starts_with('.')
+            && model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !valid {
+            problems.add(field, format!("\"{model}\" não é um nome de modelo válido"));
+        } else if model.split(['.', '-']).any(|part| part == "en") {
+            problems.add(
+                field,
+                format!("\"{model}\" só entende inglês; use um modelo multilíngue"),
+            );
+        }
+    }
+}
+
+fn check_tts(config: &Config, problems: &mut Problems) {
+    problems.range("tts.speed", config.tts.speed, 0.5..=2.0);
+    for (tag, voice) in &config.tts.voices {
+        let field = format!("tts.voices.{tag}");
+        // Kokoro names voices as language letter, gender letter, underscore, name.
+        let prefixes: &[char] = match Language::from_tag(tag) {
+            Language::Portuguese => &['p'],
+            Language::English => &['a', 'b'],
+            Language::Spanish => &['e'],
+            Language::Italian => &['i'],
+            Language::Other(_) => {
+                problems.add(field, "idioma sem suporte; use pt-BR, en, es ou it");
+                continue;
+            }
+        };
+        let well_formed = voice.split_once('_').is_some_and(|(prefix, name)| {
+            prefix.len() == 2
+                && prefix.ends_with(['m', 'f'])
+                && !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        if !well_formed || !voice.starts_with(prefixes) {
+            problems.add(field, format!("\"{voice}\" não é uma voz desse idioma"));
+        }
+    }
+}
+
+fn check_llm(config: &Config, problems: &mut Problems) {
+    if let Err(message) = check_local_endpoint(&config.llm.endpoint) {
+        problems.add("llm.endpoint", message);
+    }
+    if config.llm.model.trim().is_empty() {
+        problems.add("llm.model", "não pode ficar vazio");
+    }
+    problems.range(
+        "llm.max_tool_calls",
+        config.llm.max_tool_calls,
+        1..=MAX_TOOL_CALLS,
+    );
+}
+
+/// Conversations must not leave this computer, so only loopback is accepted.
+fn check_local_endpoint(endpoint: &str) -> Result<(), String> {
+    let url =
+        Url::parse(endpoint).map_err(|_| format!("\"{endpoint}\" não é um endereço válido"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("deve começar com http:// ou https://".to_owned());
+    }
+    let local = match url.host() {
+        Some(Host::Domain(domain)) => domain == "localhost",
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if local {
+        Ok(())
+    } else {
+        Err("deve apontar para este computador, como http://127.0.0.1:11434".to_owned())
+    }
+}
+
+fn check_security(config: &Config, problems: &mut Problems) {
+    let security = &config.security;
+    problems.range(
+        "security.confirmation_seconds",
+        security.confirmation_seconds,
+        1..=60,
+    );
+    if let Err(error) = ConfirmationRules::new(&security.confirmation_words) {
+        problems.add("security.confirmation_words", error.to_string());
+    }
+    if security.allowed_entries().is_empty() {
+        problems.add("security.allowed_directories", "informe ao menos uma pasta");
+    }
+    for (field, entries) in [
+        ("security.allowed_directories", security.allowed_entries()),
+        ("security.excluded_directories", security.excluded_entries()),
+    ] {
+        for entry in entries.iter().filter(|entry| !is_absolute_entry(entry)) {
+            problems.add(
+                field,
+                format!("\"{entry}\" deve começar com / ou ~/ e não pode conter \"..\""),
+            );
+        }
+    }
+}
+
+fn is_absolute_entry(entry: &str) -> bool {
+    let anchored = entry == "~" || entry.starts_with("~/") || entry.starts_with('/');
+    anchored
+        && !Path::new(entry)
+            .components()
+            .any(|part| part == Component::ParentDir)
+}

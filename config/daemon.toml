@@ -1,0 +1,42 @@
+# Configuração padrão do Daemon.
+# Copie para ~/.config/daemon/daemon.toml só o que quiser mudar: o que faltar
+# lá usa o valor deste arquivo. Confira com `daemond check-config`.
+
+[assistant]
+name = "Daemon"
+aliases = ["deimon", "dimon", "demon"]   # formas como o nome costuma ser transcrito
+address_user_as = "senhor Carlos"
+default_language = "pt-BR"               # pt-BR, en, es ou it
+follow_up_seconds = 8                    # tempo para continuar sem repetir o nome
+
+[wake]
+similarity_threshold = 0.85              # maior que 0, até 1; mais alto, mais exigente
+max_word_position = 4                    # o nome precisa estar entre as primeiras palavras
+
+[stt]
+wake_model = "base"
+main_model = "large-v3-turbo-q5_0"       # use "small" sem GPU
+
+[tts]
+speed = 1.0                              # de 0.5 a 2.0
+
+[tts.voices]
+"pt-BR" = "pm_alex"                      # alternativa: pm_santa
+"en" = "am_michael"
+"es" = "em_alex"
+"it" = "im_nicola"
+
+[llm]
+endpoint = "http://127.0.0.1:11434"      # só aceita endereços deste computador
+model = "qwen3:4b"                       # qwen3:8b pede cerca de 8 GB de VRAM
+max_tool_calls = 6
+
+[security]
+confirmation_seconds = 8
+confirmation_words = ["confirmo"]
+allowed_directories = ["~"]
+# Somam-se às pastas que o Daemon sempre protege, como chaveiros e navegadores.
+excluded_directories = ["~/.ssh", "~/.gnupg"]
+
+[memory]
+conversation_idle_minutes = 10
