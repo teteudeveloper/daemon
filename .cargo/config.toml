@@ -1,0 +1,3 @@
+# Puts our glslc wrapper ahead of the system one. See tools/vulkan/bin/glslc.
+[env]
+VULKAN_SDK = { value = "tools/vulkan", relative = true, force = true }

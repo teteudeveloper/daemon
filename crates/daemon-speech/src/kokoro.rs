@@ -3,7 +3,6 @@ use std::{
     fmt::Display,
     fs,
     path::{Path, PathBuf},
-    thread,
     time::Instant,
 };
 
@@ -21,6 +20,7 @@ use crate::{
     chunks::split,
     phonemes::{Accent, phonemize},
     vocabulary::token,
+    worker::Worker,
 };
 
 const SAMPLE_RATE: u32 = 24_000;
@@ -40,7 +40,7 @@ pub struct KokoroSettings {
 /// Keeps the model loaded in a thread of its own, away from the async runtime.
 #[derive(Debug)]
 pub struct Kokoro {
-    requests: mpsc::Sender<Request>,
+    worker: Worker<Request>,
 }
 
 #[derive(Debug)]
@@ -52,12 +52,13 @@ struct Request {
 
 impl Kokoro {
     /// Returns when the model is loaded and ready to speak.
-    pub async fn load(settings: KokoroSettings) -> Result<Self, TtsError> {
-        let (requests, queue) = mpsc::channel(QUEUE);
+    pub async fn load(
+        environment: Environment,
+        settings: KokoroSettings,
+    ) -> Result<Self, TtsError> {
         let (ready, loaded) = oneshot::channel();
-        thread::Builder::new()
-            .name("kokoro".to_owned())
-            .spawn(move || match Engine::load(settings) {
+        let worker = Worker::spawn("kokoro", QUEUE, move |queue| {
+            match Engine::load(&environment, settings) {
                 Ok(engine) => {
                     if ready.send(Ok(())).is_ok() {
                         serve(engine, queue);
@@ -67,10 +68,11 @@ impl Kokoro {
                     // Nobody is waiting if the caller gave up loading.
                     let _ = ready.send(Err(error));
                 }
-            })
-            .map_err(failed)?;
+            }
+        })
+        .map_err(failed)?;
         loaded.await.map_err(|_| stopped())??;
-        Ok(Self { requests })
+        Ok(Self { worker })
     }
 }
 
@@ -87,7 +89,7 @@ impl TextToSpeech for Kokoro {
             voice: voice.clone(),
             reply,
         };
-        self.requests.send(request).await.map_err(|_| stopped())?;
+        self.worker.send(request).await.map_err(|_| stopped())?;
         answer.await.map_err(|_| stopped())?
     }
 }
@@ -110,7 +112,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn load(settings: KokoroSettings) -> Result<Self, TtsError> {
+    fn load(environment: &Environment, settings: KokoroSettings) -> Result<Self, TtsError> {
         let model = settings.directory.join("model.onnx");
         if !model.is_file() {
             return Err(TtsError::ModelUnavailable(format!(
@@ -119,12 +121,7 @@ impl Engine {
             )));
         }
         let started = Instant::now();
-        let environment = ort::environment::init()
-            .with_name("daemon")
-            .with_telemetry(false)
-            .build()
-            .map_err(failed)?;
-        let session = open(&environment, &model, settings.threads).map_err(failed)?;
+        let session = open(environment, &model, settings.threads).map_err(failed)?;
         debug!(elapsed = ?started.elapsed(), "speech model loaded");
         Ok(Self {
             session,
@@ -246,11 +243,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_model_is_explained() {
-        let error = Kokoro::load(KokoroSettings {
-            directory: PathBuf::from("/nonexistent"),
-            speed: 1.0,
-            threads: 1,
-        })
+        let environment = ort::environment::init().build().unwrap();
+        let error = Kokoro::load(
+            environment,
+            KokoroSettings {
+                directory: PathBuf::from("/nonexistent"),
+                speed: 1.0,
+                threads: 1,
+            },
+        )
         .await
         .unwrap_err();
         assert!(error.to_string().contains("download-models.sh"), "{error}");

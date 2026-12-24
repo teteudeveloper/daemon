@@ -4,6 +4,8 @@
 set -euo pipefail
 
 readonly KOKORO="https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231"
+readonly WHISPER="https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
+readonly SILERO="https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data"
 readonly MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/daemon/models"
 
 is_intact() {
@@ -28,17 +30,25 @@ fetch() {
 }
 
 pids=()
-while read -r sha256 source name; do
-    fetch "$sha256" "$KOKORO/$source" "$MODELS/kokoro/$name" &
+start() {
+    fetch "$1" "$2" "$MODELS/$3" &
     pids+=("$!")
-done <<'FILES'
-8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb onnx/model.onnx model.onnx
-0175c753f59c54e7fd5a995bedef0c5ff2fb67e0043dd3dcb2ae74ec2acbeb2a voices/pm_alex.bin voices/pm_alex.bin
-8b012db3185778afe2e45a62cbad69db73021774fe68dda634bcc748a982eede voices/pm_santa.bin voices/pm_santa.bin
-1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1 voices/am_michael.bin voices/am_michael.bin
-27809e9eafdcbcfff90a3016c697568676531de2a2c39cee29c96c7bd6b83e95 voices/em_alex.bin voices/em_alex.bin
-bc578e510d52a96d6940d46f12e96d7b3df00905dbea075113226d100e6e1ab0 voices/im_nicola.bin voices/im_nicola.bin
-FILES
+}
+
+start 8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb "$KOKORO/onnx/model.onnx" kokoro/model.onnx
+while read -r sha256 voice; do
+    start "$sha256" "$KOKORO/voices/$voice.bin" "kokoro/voices/$voice.bin"
+done <<'VOICES'
+0175c753f59c54e7fd5a995bedef0c5ff2fb67e0043dd3dcb2ae74ec2acbeb2a pm_alex
+8b012db3185778afe2e45a62cbad69db73021774fe68dda634bcc748a982eede pm_santa
+1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1 am_michael
+27809e9eafdcbcfff90a3016c697568676531de2a2c39cee29c96c7bd6b83e95 em_alex
+bc578e510d52a96d6940d46f12e96d7b3df00905dbea075113226d100e6e1ab0 im_nicola
+VOICES
+
+start 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe "$WHISPER/ggml-base.bin" whisper/ggml-base.bin
+start 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 "$WHISPER/ggml-large-v3-turbo-q5_0.bin" whisper/ggml-large-v3-turbo-q5_0.bin
+start f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31 "$SILERO/silero_vad.onnx" silero/silero_vad.onnx
 
 for pid in "${pids[@]}"; do
     wait "$pid"

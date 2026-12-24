@@ -44,10 +44,10 @@ impl Accent {
 /// linking it would extend that license to this project.
 pub(crate) fn phonemize(text: &str, accent: Accent) -> Result<String, TtsError> {
     let pieces = split_punctuation(text);
-    let words: Vec<&str> = pieces
+    let words: Vec<String> = pieces
         .iter()
         .filter_map(|piece| match piece {
-            Piece::Words(words) => Some(words.trim()),
+            Piece::Words(words) => Some(protect_vowels(words.trim(), accent)),
             Piece::Mark(_) => None,
         })
         .collect();
@@ -109,9 +109,27 @@ fn split_punctuation(text: &str) -> Vec<Piece> {
     pieces
 }
 
+/// In Portuguese, espeak-ng names an accented vowel that stands alone: "ô" is read
+/// as "o circunflexo". A silent "h" makes it a word again.
+fn protect_vowels(phrase: &str, accent: Accent) -> String {
+    if accent != Accent::Brazilian {
+        return phrase.to_owned();
+    }
+    let is_alone = !phrase.contains(' ');
+    phrase
+        .split(' ')
+        .map(|word| match word.to_lowercase().as_str() {
+            vowel @ ("ô" | "ê" | "â") => format!("{vowel}h"),
+            vowel @ ("é" | "à" | "í" | "ú") if is_alone => format!("{vowel}h"),
+            _ => word.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Sends one phrase per line. espeak-ng breaks very long phrases into several
 /// lines; when that happens each phrase is converted on its own.
-fn run_lines(phrases: &[&str], accent: Accent) -> Result<Vec<String>, TtsError> {
+fn run_lines(phrases: &[String], accent: Accent) -> Result<Vec<String>, TtsError> {
     if phrases.is_empty() {
         return Ok(Vec::new());
     }
@@ -255,6 +273,14 @@ mod tests {
                 Piece::Mark('?'),
             ]
         );
+    }
+
+    #[test]
+    fn lone_accented_vowels_are_read_as_words() {
+        let protect = |phrase| protect_vowels(phrase, Accent::Brazilian);
+        assert_eq!(protect("Ô Daemon"), "ôh Daemon");
+        assert_eq!(protect("É"), "éh");
+        assert_eq!(protect("isto é bom"), "isto é bom");
     }
 
     #[test]

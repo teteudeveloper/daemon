@@ -1,8 +1,11 @@
-//! Speech synthesis: text to phonemes with espeak-ng, phonemes to audio with Kokoro.
+//! Speech in both directions: Whisper listens, Kokoro speaks.
 
 mod chunks;
 mod kokoro;
 mod phonemes;
 mod vocabulary;
+mod whisper;
+mod worker;
 
 pub use kokoro::{Kokoro, KokoroSettings};
+pub use whisper::{Whisper, WhisperSettings};

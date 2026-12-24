@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Works around a bug in the whisper.cpp bundled with whisper-rs-sys 0.15.0: some
+# shaders declare the same rounding mode twice, and recent versions of glslc
+# refuse that. Those shaders are preprocessed and the repeated line is dropped;
+# everything else goes straight to the real compiler.
+#
+# Remove this directory and .cargo/config.toml when the library is fixed.
+set -euo pipefail
+
+if [[ " $* " != *" -DRTE16=1 "* ]]; then
+    exec glslc "$@"
+fi
+
+flags=()
+preprocess=()
+while (($#)); do
+    case "$1" in
+        -o) output="$2"; shift ;;
+        -D*) preprocess+=("$1") ;;
+        *.comp) source="$1" ;;
+        *) flags+=("$1") ;;
+    esac
+    shift
+done
+
+directory="$(mktemp --directory)"
+trap 'rm -rf "$directory"' EXIT
+glslc -E "${preprocess[@]}" "$source" |
+    awk '!/^spirv_execution_mode/ || !seen[$0]++' >"$directory/shader.comp"
+glslc "${flags[@]}" "$directory/shader.comp" -o "$output"
