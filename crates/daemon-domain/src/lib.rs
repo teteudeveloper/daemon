@@ -7,6 +7,7 @@ pub mod audio;
 pub mod language;
 pub mod memory;
 pub mod model;
+pub mod normalize;
 pub mod speech;
 pub mod state;
 pub mod text;

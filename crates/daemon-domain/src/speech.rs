@@ -2,7 +2,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 
-use crate::{audio::AudioClip, language::Language, text::SpeakableText};
+use crate::{audio::AudioClip, language::Language, normalize::SpeakableText};
 
 #[derive(Clone, PartialEq)]
 pub struct Transcript {

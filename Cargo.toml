@@ -9,12 +9,22 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+daemon-audio = { path = "crates/daemon-audio" }
 daemon-config = { path = "crates/daemon-config" }
 daemon-domain = { path = "crates/daemon-domain" }
+daemon-speech = { path = "crates/daemon-speech" }
 
 anyhow = "1.0.105"
 async-trait = "0.1.92"
+audioadapter-buffers = "5.1"
+cpal = "0.18.2"
 futures-core = "0.3.34"
+hound = "3.5"
+# Only release candidates exist, and they may break between versions.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "tracing", "download-binaries", "tls-rustls", "api-24"] }
+regex = "1.12"
+rtrb = "0.3.6"
+rubato = "5.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.24"
@@ -34,3 +44,7 @@ expect_used = "deny"
 todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
+
+# Unoptimized audio and text processing is too slow to judge by ear.
+[profile.dev.package."*"]
+opt-level = 2
