@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -47,6 +48,11 @@ const FILLER: &[&str] = &[
     "ponto",
     "um",
     "uma",
+];
+
+/// Ask for the last one that was changed, among all that match.
+const NEWEST: &[&str] = &[
+    "recente", "recentes", "ultima", "ultimas", "ultimo", "ultimos",
 ];
 
 /// Kinds of file, as people call them.
@@ -98,6 +104,7 @@ pub struct Match {
 struct Wanted {
     words: Vec<String>,
     extensions: Vec<&'static str>,
+    newest: bool,
 }
 
 impl Wanted {
@@ -105,8 +112,14 @@ impl Wanted {
         let mut wanted = Self {
             words: Vec::new(),
             extensions: Vec::new(),
+            newest: false,
         };
-        for word in fold(query).split(' ') {
+        let folded = fold(query);
+        for word in folded.replace("mais recente", "recente").split(' ') {
+            if NEWEST.contains(&word) {
+                wanted.newest = true;
+                continue;
+            }
             match TYPES.iter().find(|(name, _)| *name == word) {
                 Some((_, extensions)) => wanted.extensions.extend(*extensions),
                 None if word.is_empty() || FILLER.contains(&word) => {}
@@ -162,6 +175,11 @@ impl Wanted {
             }
         }
     }
+}
+
+/// Whether the request itself says which one of several matches it wants.
+pub fn asks_for_newest(query: &str) -> bool {
+    Wanted::new(query).newest
 }
 
 /// Matches from best to worst; among equals, the most recent comes first.
@@ -227,8 +245,12 @@ pub fn search(boundaries: &Boundaries, query: &str, kind: Kind) -> Vec<Match> {
         }
     }
     matches.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
+        let score = if wanted.newest {
+            Ordering::Equal
+        } else {
+            b.score.total_cmp(&a.score)
+        };
+        score
             .then_with(|| b.modified.cmp(&a.modified))
             .then_with(|| a.path.cmp(&b.path))
     });

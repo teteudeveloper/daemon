@@ -80,11 +80,7 @@ impl Tool for SystemInfo {
                 let now = ZonedDateTime::now();
                 time(now.hour(), now.minute())
             }
-            Topic::Date => {
-                let now = ZonedDateTime::now();
-                let weekday = now.weekday().to_monday_zero_offset();
-                date(weekday, now.day(), now.month(), now.year())?
-            }
+            Topic::Date => today()?,
             Topic::Battery => battery(Path::new("/sys/class/power_supply"))?,
             Topic::Memory => memory(&read("/proc/meminfo")?).ok_or_else(unreadable)?,
             Topic::Disk => disk()?,
@@ -114,6 +110,13 @@ fn time(hour: i8, minute: i8) -> String {
     // "É uma e meia", "é meio-dia" and "é meia-noite", but "são duas".
     let verb = if hour % 12 <= 1 { "É" } else { "São" };
     format!("{verb} {hour:02}:{minute:02}.")
+}
+
+/// "Hoje é quinta-feira, 24 de dezembro de 2026."
+pub fn today() -> Result<String, ToolError> {
+    let now = ZonedDateTime::now();
+    let weekday = now.weekday().to_monday_zero_offset();
+    date(weekday, now.day(), now.month(), now.year())
 }
 
 fn date(weekday: i8, day: i8, month: i8, year: i16) -> Result<String, ToolError> {

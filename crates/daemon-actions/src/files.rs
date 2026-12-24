@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use self::boundaries::Boundaries;
-use self::search::{Kind, Match, search};
+use self::search::{Kind, Match, asks_for_newest, search};
 use crate::{Runner, applications::start_detached, invalid, parse, texts, unverified, verified};
 
 /// Opening one of these may run a program instead of showing a document.
@@ -130,7 +130,9 @@ async fn only(boundaries: &Boundaries, query: &str) -> Result<Item, ToolError> {
         .iter()
         .take_while(|other| other.score == first.score)
         .collect();
-    if let [_, second, ..] = equals.as_slice() {
+    if let [_, second, ..] = equals.as_slice()
+        && !asks_for_newest(query)
+    {
         return Err(ToolError::Refused(format!(
             "encontrei {} itens parecidos, como {} e {}. Diga um nome mais específico",
             equals.len(),
@@ -161,7 +163,7 @@ fn query_parameters() -> Value {
         "properties": {
             "query": {
                 "type": "string",
-                "description": "Words of the name, and the type, as in \"contrato pdf\"",
+                "description": "Words of the name and the type, as in \"contrato pdf\"; add \"mais recente\" for the last one changed. Or the full path of a file already found",
             },
             "kind": { "type": "string", "enum": ["any", "file", "folder"] },
         },
@@ -185,7 +187,8 @@ impl Tool for FindFile {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: Self::NAME.to_owned(),
-            description: "Searches the user's files and folders by name".to_owned(),
+            description: "Tells where a file or folder of the user is, without opening it"
+                .to_owned(),
             parameters: query_parameters(),
         }
     }
@@ -247,7 +250,8 @@ impl Tool for OpenFile {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: Self::NAME.to_owned(),
-            description: "Opens a file or folder of the user".to_owned(),
+            description: "Opens a file or folder of the user, searching for it if needed"
+                .to_owned(),
             parameters: query_parameters(),
         }
     }

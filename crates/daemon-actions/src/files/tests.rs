@@ -239,3 +239,20 @@ async fn items_are_moved_and_renamed_without_replacing_others() {
         );
     }
 }
+
+#[test]
+fn the_most_recent_one_can_be_asked_for() {
+    let home = Home::new("newest");
+    home.file("contrato.pdf", 500);
+    home.file("contrato assinado.pdf", 10);
+    home.file("foto.png", 1);
+    assert_eq!(
+        home.found("pdf mais recente", Kind::Any)[0],
+        "contrato assinado.pdf"
+    );
+    assert_eq!(home.found("contrato", Kind::Any)[0], "contrato.pdf");
+    assert_eq!(
+        home.found("último contrato", Kind::Any)[0],
+        "contrato assinado.pdf"
+    );
+}

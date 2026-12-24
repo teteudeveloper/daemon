@@ -18,7 +18,7 @@ pub use files::{Boundaries, FindFile, MoveFile, OpenFile, RenameFile, TrashFile}
 pub use media::Media;
 pub use power::Power;
 pub use runner::{Runner, SystemRunner};
-pub use system::SystemInfo;
+pub use system::{SystemInfo, today};
 pub use volume::Volume;
 
 use daemon_domain::action::{Risk, ToolError, ToolOutcome};
