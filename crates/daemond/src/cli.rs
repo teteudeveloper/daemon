@@ -2,7 +2,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 
-use crate::control::ControlCommand;
+use daemon_ipc::ControlCommand;
 
 #[cfg(not(feature = "dev-text"))]
 macro_rules! dev_usage {
@@ -34,7 +34,8 @@ Daemon, assistente pessoal por voz
 Uso: daemond <comando> [--config ARQUIVO]
 
 Comandos:
-  run            inicia o serviço
+  open           inicia o serviço, se for preciso, e avisa que está ouvindo
+  run            executa o serviço neste terminal
   mute           faz o serviço parar de ouvir e libera o microfone
   unmute         faz o serviço voltar a ouvir
   check-config   valida a configuração e sai
@@ -49,6 +50,7 @@ Variáveis:
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    Open,
     Run {
         config: Option<PathBuf>,
     },
@@ -101,6 +103,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     Ok(match command.as_str() {
         "help" | "--help" | "-h" => Command::Help,
         "version" | "--version" | "-V" => Command::Version,
+        "open" => Command::Open,
         "run" => Command::Run {
             config: options(args, false)?.config,
         },

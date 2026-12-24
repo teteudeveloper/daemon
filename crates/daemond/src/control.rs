@@ -8,37 +8,16 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use daemon_ipc::{ControlCommand, MAX_LINE, Status, WATCH};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     time::timeout,
 };
 use tracing::warn;
 
-const MAX_COMMAND: u64 = 32;
 const PATIENCE: Duration = Duration::from_secs(2);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ControlCommand {
-    Mute,
-    Unmute,
-}
-
-impl ControlCommand {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Mute => "mute",
-            Self::Unmute => "unmute",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        [Self::Mute, Self::Unmute]
-            .into_iter()
-            .find(|command| command.name() == text.trim())
-    }
-}
 
 /// A command and where to report that it was carried out.
 pub type ControlRequest = (ControlCommand, oneshot::Sender<()>);
@@ -55,7 +34,10 @@ impl Drop for ControlServer {
 
 impl ControlServer {
     /// Fails when another instance is already running.
-    pub async fn start(socket: PathBuf) -> Result<(Self, mpsc::Receiver<ControlRequest>)> {
+    pub async fn start(
+        socket: PathBuf,
+        status: watch::Receiver<Status>,
+    ) -> Result<(Self, mpsc::Receiver<ControlRequest>)> {
         if UnixStream::connect(&socket).await.is_ok() {
             bail!("o Daemon já está em execução");
         }
@@ -75,16 +57,20 @@ impl ControlServer {
             .with_context(|| format!("não foi possível abrir {}", socket.display()))?;
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
         let (requests, receiver) = mpsc::channel(4);
-        tokio::spawn(accept(listener, requests));
+        tokio::spawn(accept(listener, requests, status));
         Ok((Self(socket), receiver))
     }
 }
 
-async fn accept(listener: UnixListener, requests: mpsc::Sender<ControlRequest>) {
+async fn accept(
+    listener: UnixListener,
+    requests: mpsc::Sender<ControlRequest>,
+    status: watch::Receiver<Status>,
+) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(answer(stream, requests.clone()));
+                tokio::spawn(answer(stream, requests.clone(), status.clone()));
             }
             Err(error) => {
                 warn!(%error, "control connection refused");
@@ -94,11 +80,20 @@ async fn accept(listener: UnixListener, requests: mpsc::Sender<ControlRequest>) 
     }
 }
 
-async fn answer(mut stream: UnixStream, requests: mpsc::Sender<ControlRequest>) {
+async fn answer(
+    mut stream: UnixStream,
+    requests: mpsc::Sender<ControlRequest>,
+    status: watch::Receiver<Status>,
+) {
     let (reader, mut writer) = stream.split();
     let mut line = String::new();
-    let mut reader = BufReader::new(reader.take(MAX_COMMAND));
+    let mut reader = BufReader::new(reader.take(MAX_LINE));
     let read = timeout(PATIENCE, reader.read_line(&mut line)).await;
+    if line.trim() == WATCH {
+        // Ends when the indicator leaves, which is its right.
+        let _ = report(&mut writer, status).await;
+        return;
+    }
     let reply = match (read, ControlCommand::parse(&line)) {
         (Ok(Ok(_)), Some(command)) => {
             let (done, finished) = oneshot::channel();
@@ -112,6 +107,18 @@ async fn answer(mut stream: UnixStream, requests: mpsc::Sender<ControlRequest>) 
     };
     // The other side may have given up waiting.
     let _ = writer.write_all(reply.as_bytes()).await;
+}
+
+/// Sends the status at every change.
+async fn report(
+    writer: &mut (impl AsyncWriteExt + Unpin),
+    mut status: watch::Receiver<Status>,
+) -> Result<()> {
+    loop {
+        let line = serde_json::to_string(&*status.borrow_and_update())?;
+        writer.write_all(format!("{line}\n").as_bytes()).await?;
+        status.changed().await?;
+    }
 }
 
 /// Asks the running service to carry out a command.
@@ -132,14 +139,33 @@ pub async fn send(socket: &Path, command: ControlCommand) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use daemon_ipc::Face;
+
     use super::*;
 
     #[tokio::test]
     async fn commands_reach_the_service() {
         let directory = std::env::temp_dir().join(format!("daemon-control-{}", std::process::id()));
         let socket = directory.join("control.sock");
-        let (server, mut requests) = ControlServer::start(socket.clone()).await.unwrap();
-        assert!(ControlServer::start(socket.clone()).await.is_err());
+        let status = watch::Sender::new(Status::default());
+        let (server, mut requests) = ControlServer::start(socket.clone(), status.subscribe())
+            .await
+            .unwrap();
+        let second = ControlServer::start(socket.clone(), status.subscribe());
+        assert!(second.await.is_err());
+
+        let watched = socket.clone();
+        let (first, seen) = oneshot::channel();
+        let watching = tokio::task::spawn_blocking(move || {
+            let mut faces = daemon_ipc::watch(&watched)
+                .unwrap()
+                .map(|status| status.face);
+            first.send(faces.next()).unwrap();
+            faces.next()
+        });
+        assert_eq!(seen.await.unwrap(), Some(Face::Idle));
+        status.send_modify(|status| status.face = Face::Speaking);
+        assert_eq!(watching.await.unwrap(), Some(Face::Speaking));
 
         let service = async {
             let (command, done) = requests.recv().await.unwrap();

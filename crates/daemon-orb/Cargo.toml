@@ -1,0 +1,22 @@
+[package]
+name = "daemon-orb"
+description = "Two eyes in a corner of the screen, showing what the assistant is doing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+daemon-ipc.workspace = true
+rustix = { workspace = true, features = ["event"] }
+smithay-client-toolkit.workspace = true
+tiny-skia.workspace = true
+wayland-client.workspace = true
+x11rb.workspace = true
+
+[dev-dependencies]
+tiny-skia = { workspace = true, features = ["png-format"] }
+
+[lints]
+workspace = true

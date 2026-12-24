@@ -11,6 +11,7 @@ use crate::{Config, Problem};
 
 /// Hard ceiling of tool calls per request, set by the specification.
 const MAX_TOOL_CALLS: u64 = 6;
+const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 pub(crate) fn check(config: &Config) -> Vec<Problem> {
     let mut problems = Problems::default();
@@ -20,6 +21,12 @@ pub(crate) fn check(config: &Config) -> Vec<Problem> {
     check_tts(config, &mut problems);
     check_llm(config, &mut problems);
     check_security(config, &mut problems);
+    if !CORNERS.contains(&config.indicator.corner.as_str()) {
+        problems.add(
+            "indicator.corner",
+            format!("deve ser um destes: {}", CORNERS.join(", ")),
+        );
+    }
     problems.range(
         "memory.conversation_idle_minutes",
         config.memory.conversation_idle_minutes,

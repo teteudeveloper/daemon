@@ -219,6 +219,7 @@ struct Room {
     tts: Arc<FakeTts>,
     input: Arc<FakeInput>,
     output: Arc<FakeOutput>,
+    status: Arc<watch::Sender<Status>>,
     events: mpsc::Sender<SpeechEvent>,
     controls: mpsc::Sender<ControlRequest>,
     config_file: PathBuf,
@@ -234,6 +235,7 @@ impl Room {
         let _ = fs::remove_dir_all(&directory);
         let config_file = directory.join("daemon.toml");
         let output = Arc::new(FakeOutput::default());
+        let status = Arc::new(watch::Sender::default());
         let (stt, tts, input) = (
             Arc::new(FakeStt::default()),
             Arc::new(FakeTts::default()),
@@ -272,6 +274,7 @@ impl Room {
             config,
             config_file: config_file.clone(),
             dictionary: directory.join("pronunciation.toml"),
+            status: status.clone(),
         })
         .unwrap();
         let (controls, mut control_queue) = mpsc::channel(4);
@@ -285,6 +288,7 @@ impl Room {
             tts,
             input,
             output,
+            status,
             events,
             controls,
             config_file,
@@ -958,4 +962,37 @@ async fn an_interrupted_question_confirms_nothing() {
     room.say("Daemon, confirmo").await;
     room.say("confirmo").await;
     assert!(room.done().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_indicator_follows_the_conversation() {
+    let room = Room::new("indicator");
+    let face = || room.status.borrow().face;
+    assert_eq!(face(), Face::Idle);
+    let speech = room.begin("Daemon, desliga o computador").await;
+    room.finish(speech).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(face(), Face::Speaking);
+    room.wait(4).await;
+    assert_eq!(face(), Face::Confirming);
+    room.say("cancela").await;
+    assert_eq!(face(), Face::Listening);
+    room.wait(10).await;
+    assert_eq!(face(), Face::Idle);
+
+    *room.model.offline.lock().unwrap() = true;
+    room.say("Daemon, conta uma piada").await;
+    assert_eq!(room.status.borrow().errors, 1);
+    room.control(ControlCommand::Mute).await;
+    assert_eq!(face(), Face::Muted);
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_the_application_makes_it_answer() {
+    let room = Room::new("greet");
+    room.control(ControlCommand::Mute).await;
+    room.control(ControlCommand::Greet).await;
+    let said = room.wait(1).await;
+    assert_eq!(said[0], "Olá, senhor Carlos.");
+    assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
 }

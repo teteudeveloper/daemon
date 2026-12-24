@@ -15,6 +15,7 @@ pub struct Config {
     pub tts: Tts,
     pub llm: Llm,
     pub security: Security,
+    pub indicator: Indicator,
     pub memory: Memory,
 }
 
@@ -65,6 +66,13 @@ pub struct Security {
     pub confirmation_words: Vec<String>,
     allowed_directories: Vec<String>,
     excluded_directories: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Indicator {
+    pub enabled: bool,
+    pub corner: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

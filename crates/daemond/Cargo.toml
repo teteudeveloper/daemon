@@ -21,6 +21,7 @@ daemon-audio.workspace = true
 daemon-brain.workspace = true
 daemon-config.workspace = true
 daemon-domain.workspace = true
+daemon-ipc.workspace = true
 daemon-memory.workspace = true
 daemon-speech.workspace = true
 hound = { workspace = true, optional = true }

@@ -15,6 +15,7 @@ use daemon_audio::Speaker;
 use daemon_brain::Ollama;
 use daemon_config::{Config, XdgPaths, load_pronunciations};
 use daemon_domain::{action::Tool, language::Language, normalize::Normalizer, speech::VoiceId};
+use daemon_ipc::Corner;
 use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
 use ort::environment::Environment;
 
@@ -93,6 +94,11 @@ pub fn boundaries(config: &Config, paths: &XdgPaths) -> Boundaries {
 
 /// Every tool that acts on the system. The ones about the assistant itself
 /// belong to the orchestrator.
+/// Where the indicator goes.
+pub fn corner(config: &Config) -> Result<Corner> {
+    serde_json::from_value(serde_json::json!(config.indicator.corner)).context("indicator.corner")
+}
+
 /// The limits of the commands that no specific tool covers.
 pub fn sandbox(config: &Config, paths: &XdgPaths) -> Sandbox {
     Sandbox {

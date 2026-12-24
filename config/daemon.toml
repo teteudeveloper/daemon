@@ -40,5 +40,9 @@ allowed_directories = ["~"]
 # Somam-se às pastas que o Daemon sempre protege, como chaveiros e navegadores.
 excluded_directories = ["~/.ssh", "~/.gnupg"]
 
+[indicator]
+enabled = true                           # os olhos no canto da tela
+corner = "bottom-right"                  # top-left, top-right, bottom-left ou bottom-right
+
 [memory]
 conversation_idle_minutes = 10

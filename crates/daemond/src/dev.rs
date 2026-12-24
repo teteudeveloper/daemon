@@ -131,6 +131,7 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         config,
         config_file: paths.config_file(),
         dictionary: paths.pronunciation_file(),
+        status: Arc::default(),
     })?;
     for request in requests {
         println!("{request}");

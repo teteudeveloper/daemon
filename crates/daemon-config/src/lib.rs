@@ -189,6 +189,7 @@ mod tests {
                 "[security]\nexcluded_directories = [\"~/../x\"]",
                 "security.excluded_directories",
             ),
+            ("[indicator]\ncorner = \"middle\"", "indicator.corner"),
             (
                 "[memory]\nconversation_idle_minutes = 0",
                 "memory.conversation_idle_minutes",

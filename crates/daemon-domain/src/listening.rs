@@ -50,6 +50,11 @@ pub enum InputMode {
 pub trait AudioInput: Send + Sync {
     fn set_mode(&self, mode: InputMode);
 
+    /// How loud what it hears is, from 0 to 1.
+    fn level(&self) -> f32 {
+        0.0
+    }
+
     /// Erases an utterance from memory and ignores the rest of it.
     fn discard(&self, id: UtteranceId);
 }

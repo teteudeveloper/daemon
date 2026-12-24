@@ -8,6 +8,7 @@ mod forget;
 mod orchestrator;
 mod pronounce;
 mod rename;
+mod session;
 mod voice;
 
 use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc};
@@ -16,14 +17,18 @@ use anyhow::{Context, Result};
 use daemon_actions::AuditLog;
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths};
+use daemon_ipc::{ControlCommand, Status};
 use daemon_memory::SqliteMemory;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    sync::watch,
+};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use crate::{
     cli::Command,
-    control::{ControlCommand, ControlServer},
+    control::ControlServer,
     orchestrator::{Orchestrator, Parts},
 };
 
@@ -53,6 +58,7 @@ fn dispatch() -> Result<()> {
             info!(%origin, "configuration loaded");
             serve(config, file, &paths)?;
         }
+        Command::Open => session::open()?,
         Command::Control(command) => send_control(command)?,
         #[cfg(feature = "dev-text")]
         Command::Hear { files } => {
@@ -149,7 +155,19 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let mut interrupt =
         signal(SignalKind::interrupt()).context("não foi possível observar o SIGINT")?;
     // First, so a second instance ends before loading any model.
-    let (_server, mut controls) = ControlServer::start(paths.control_socket()).await?;
+    let (visible, hidden) = (watch::Sender::default(), watch::Sender::default());
+    visible.send_replace(Status {
+        corner: engines::corner(&config)?,
+        ..Status::default()
+    });
+    let shown = if config.indicator.enabled {
+        visible.subscribe()
+    } else {
+        // Always the same, so that there is never anything to show.
+        hidden.subscribe()
+    };
+    let (_server, mut controls) = ControlServer::start(paths.control_socket(), shown).await?;
+    let status = Arc::new(visible);
 
     let environment = engines::onnx_environment()?;
     let (voice, transcriber) = tokio::try_join!(
@@ -159,11 +177,13 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let vad_model = paths.models_dir().join("silero/silero_vad.onnx");
     let (microphone, events) = Microphone::start(environment, vad_model, paths.runtime_dir())?;
 
+    let microphone = Arc::new(microphone);
+    tokio::spawn(session::meter(Arc::clone(&status), microphone.clone()));
     info!(name = %config.assistant.name, "listening");
     let mut orchestrator = Orchestrator::new(Parts {
         voice,
         stt: Arc::new(transcriber),
-        input: Arc::new(microphone),
+        input: microphone,
         events,
         model: Arc::new(engines::model(&config)?),
         memory: Arc::new(SqliteMemory::new(paths.memory_file())),
@@ -175,7 +195,9 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         config,
         config_file,
         dictionary: paths.pronunciation_file(),
+        status,
     })?;
+    session::ready();
     tokio::select! {
         result = orchestrator.run(&mut controls) => result?,
         _ = terminate.recv() => {}

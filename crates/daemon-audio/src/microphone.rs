@@ -2,7 +2,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -52,6 +52,8 @@ pub struct Microphone {
 struct Controls {
     mode: AtomicU8,
     discarded: Mutex<Vec<UtteranceId>>,
+    /// The bits of a number from 0 to 1.
+    level: AtomicU32,
     closed: AtomicBool,
 }
 
@@ -69,6 +71,7 @@ impl Microphone {
         let controls = Arc::new(Controls {
             mode: AtomicU8::new(encode(InputMode::Listening)),
             discarded: Mutex::default(),
+            level: AtomicU32::new(0),
             closed: AtomicBool::new(false),
         });
         let listener = Listener {
@@ -91,6 +94,10 @@ impl Microphone {
 impl AudioInput for Microphone {
     fn set_mode(&self, mode: InputMode) {
         self.controls.mode.store(encode(mode), Ordering::Release);
+    }
+
+    fn level(&self) -> f32 {
+        f32::from_bits(self.controls.level.load(Ordering::Relaxed))
     }
 
     fn discard(&self, id: UtteranceId) {
@@ -239,6 +246,10 @@ impl Listener {
         if !hearing {
             return self.reset();
         }
+        if let Some(frame) = frames.last() {
+            let level = loudness(frame).to_bits();
+            self.controls.level.store(level, Ordering::Relaxed);
+        }
         for frame in frames {
             let probability = match self.detector.probability(frame) {
                 Ok(probability) => probability,
@@ -348,6 +359,15 @@ impl Input {
             || self.broken.load(Ordering::Acquire)
             || self.last_audio.elapsed() > STALLED
     }
+}
+
+/// From 0, a quiet room, to 1, someone talking close to the microphone.
+fn loudness(frame: &[f32]) -> f32 {
+    const QUIET: f32 = -50.0;
+    const LOUD: f32 = -18.0;
+    let energy: f32 = frame.iter().map(|sample| sample * sample).sum();
+    let decibels = 10.0 * (energy / frame.len().max(1) as f32).max(1e-10).log10();
+    ((decibels - QUIET) / (LOUD - QUIET)).clamp(0.0, 1.0)
 }
 
 fn choose_config(device: &Device) -> Result<SupportedStreamConfig, AudioError> {

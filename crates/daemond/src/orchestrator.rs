@@ -35,18 +35,18 @@ use daemon_domain::{
     text::fold,
     wake::WakeMatcher,
 };
+use daemon_ipc::{ControlCommand, Face, Status};
 use serde_json::{Value, json};
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+};
 use tracing::{debug, error, info, warn};
 
 use self::interruption::{Ears, Interruption};
 use crate::{
-    commands::request as tool_request,
-    control::{ControlCommand, ControlRequest},
-    forget::ForgetEverythingTool,
-    pronounce::PronounceTool,
-    rename::RenameTool,
-    voice::Voice,
+    commands::request as tool_request, control::ControlRequest, forget::ForgetEverythingTool,
+    pronounce::PronounceTool, rename::RenameTool, session, voice::Voice,
 };
 
 /// Lets the last sound of the speaker fade before the microphone reopens.
@@ -82,6 +82,8 @@ pub struct Parts {
     pub config_file: PathBuf,
     /// The user's pronunciations.
     pub dictionary: PathBuf,
+    /// What the indicator shows.
+    pub status: Arc<watch::Sender<Status>>,
 }
 
 /// Decides what to do with everything that is heard.
@@ -109,6 +111,7 @@ pub struct Orchestrator {
     matcher: WakeMatcher,
     rules: ConfirmationRules,
     state: AssistantState,
+    status: Arc<watch::Sender<Status>>,
     pending: Option<AwaitingAction>,
     /// The request that led to the pending question.
     turn: Option<Request>,
@@ -193,6 +196,7 @@ impl Orchestrator {
             config,
             config_file,
             dictionary,
+            status,
         } = parts;
         // The ones about the assistant itself are only for the fixed rules.
         let specs = tools.iter().map(|tool| tool.spec()).collect();
@@ -228,6 +232,7 @@ impl Orchestrator {
             rules: ConfirmationRules::new(&config.security.confirmation_words)?,
             config,
             state: AssistantState::Idle,
+            status,
             pending: None,
             turn: None,
             asked_again: false,
@@ -294,7 +299,14 @@ impl Orchestrator {
         if state != self.state {
             debug!(from = ?self.state, to = ?state, "state changed");
             self.state = state;
+            self.status
+                .send_modify(|status| status.face = session::face(&state));
         }
+    }
+
+    /// Shows that something went wrong.
+    fn show_failure(&self) {
+        self.status.send_modify(|status| status.errors += 1);
     }
 
     async fn on_control(&mut self, command: ControlCommand) {
@@ -307,6 +319,14 @@ impl Orchestrator {
                 let user = &self.config.assistant.address_user_as;
                 let text = format!("Voltei a ouvir, {user}.");
                 self.say(&text).await;
+            }
+            // Someone just opened the application.
+            ControlCommand::Greet if self.pending.is_none() => {
+                self.enter(AssistantState::Idle);
+                let user = &self.config.assistant.address_user_as;
+                let name = &self.config.assistant.name;
+                let text = format!("Olá, {user}. Estou ouvindo. É só me chamar de {name}.");
+                self.respond(&text).await;
             }
             _ => {}
         }
@@ -530,6 +550,7 @@ impl Orchestrator {
             }
             Err(error) => {
                 error!(%error, "transcription failed");
+                self.show_failure();
                 String::new()
             }
         };
@@ -658,6 +679,7 @@ impl Orchestrator {
                     Ok(Some(Progress::Unfounded)) => break "Não consegui fazer isso",
                     Err(error) => {
                         error!(%error, "the model failed");
+                        self.show_failure();
                         break match error {
                             ModelError::Unavailable(_) => {
                                 "A inteligência local não está respondendo, \
@@ -708,7 +730,7 @@ impl Orchestrator {
             voice,
             looks,
         };
-        let state = &mut self.state;
+        let (state, status) = (&mut self.state, &self.status);
         let title = fold(&self.config.assistant.address_user_as);
         let relay = async move {
             while let Some(sentence) = sentences.recv().await {
@@ -719,6 +741,7 @@ impl Orchestrator {
                 if *state != AssistantState::Speaking {
                     info!(waited = ?(now() - started), "answer started");
                     *state = AssistantState::Speaking;
+                    status.send_modify(|status| status.face = Face::Speaking);
                 }
                 if relay.send(sentence).await.is_err() {
                     break;
@@ -827,6 +850,7 @@ impl Orchestrator {
     }
 
     fn failure(&self) -> Report {
+        self.show_failure();
         let user = &self.config.assistant.address_user_as;
         Report {
             said: format!("Não consegui concluir, {user}. Os detalhes estão no registro."),
@@ -1132,6 +1156,7 @@ impl Orchestrator {
             Ok(Ok(())) => Said::Heard,
             Ok(Err(error)) => {
                 error!(error = format!("{error:#}"), "could not speak");
+                self.show_failure();
                 Said::Failed
             }
             Err(interruption) => {
