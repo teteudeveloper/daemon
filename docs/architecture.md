@@ -8,11 +8,11 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 |---|---|---|
 | `daemon-domain` | tipos, estados, contratos, aprovação de ações e normalização de texto | em uso |
 | `daemon-config` | configuração, dicionário de pronúncia e pastas XDG | em uso |
-| `daemond` | montagem e ponto de entrada | escuta, responde e troca de nome; ainda não executa pedidos |
+| `daemond` | montagem e ponto de entrada | escuta, confirma, executa comandos diretos e responde |
 | `daemon-speech` | voz com Kokoro; transcrição com Whisper | em uso |
 | `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
-| `daemon-actions` | ferramentas e auditoria | etapa 3 |
-| `daemon-brain` | comandos diretos e IA | só troca de nome e "para de ouvir"; o resto nas etapas 3 e 4 |
+| `daemon-actions` | ferramentas e auditoria | em uso; comando livre e pacotes na etapa 6 |
+| `daemon-brain` | comandos diretos e IA | comandos diretos prontos; IA na etapa 4 |
 | `daemon-memory` | conversas e memória permanente | etapa 5 |
 | `daemon-ipc`, `daemon-orb` | indicador visual | etapa 7 |
 
@@ -24,9 +24,9 @@ Cada crate é criado quando tiver conteúdo real. `daemon-domain` não depende d
 - **Ações:** `Tool::execute` exige um `ApprovedAction`, que só o módulo `approval` cria. Ele vale para uma ferramenta, com aqueles argumentos, uma única vez.
 
 ```
-evaluate ─┬─ livre ─────► ApprovedAction ─► Tool::execute
-          ├─ confirmar ─► PendingAction ─► (fim da pergunta) ─► AwaitingAction ─► "confirmo" ─► ApprovedAction
-          └─ proibida ──► recusa
+resolve ─► evaluate ─┬─ livre ─────► ApprovedAction ─► Tool::execute
+                     ├─ confirmar ─► PendingAction ─► (fim da pergunta) ─► AwaitingAction ─► "confirmo" ─► ApprovedAction
+                     └─ proibida ──► recusa
 ```
 
 ## Caminho da fala
@@ -50,6 +50,16 @@ microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whi
 - Durante uma continuação ou confirmação, o nome não é exigido.
 - Sem placa de vídeo dedicada, o modelo principal roda no processador, bem mais devagar.
 - `daemond mute` libera o microfone e `daemond unmute` volta a ouvir, por um socket só do usuário. "Para de ouvir" faz o mesmo que `mute`.
+
+## Caminho de um pedido
+
+```
+pedido ─► controles do assistente ─► comandos diretos ─► ferramenta ─► registro ─► execução ─► verificação ─► resposta
+```
+
+- As ferramentas usam `wpctl`, MPRIS, `systemd-logind`, `systemd-run`, `xdg-open` e `gio trash`.
+- Os aplicativos abrem em uma unidade própria e continuam abertos se o Daemon parar.
+- Toda ação fica em `~/.local/share/daemon/audit.jsonl`, legível só pelo usuário e sem senhas ou tokens.
 
 ## Configuração
 
@@ -75,6 +85,12 @@ Para ouvir a voz (a feature `dev-text` não faz parte do produto):
 cargo run -p daemond --features dev-text -- voice-test
 cargo run -p daemond --features dev-text -- voice-test --voice pm_santa
 cargo run -p daemond --features dev-text -- say "São 14:30, senhor Carlos."
+```
+
+Para experimentar um pedido sem falar (os que pedem confirmação são só descritos, nunca executados):
+
+```
+cargo run -p daemond --features dev-text -- try "que horas são"
 ```
 
 Para ver o que é entendido do microfone, sem gravar nada, ou de arquivos WAV de 16 kHz:
