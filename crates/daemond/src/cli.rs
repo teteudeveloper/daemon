@@ -1,8 +1,27 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 
-pub const USAGE: &str = "\
+#[cfg(not(feature = "dev-text"))]
+macro_rules! dev_usage {
+    () => {
+        ""
+    };
+}
+
+#[cfg(feature = "dev-text")]
+macro_rules! dev_usage {
+    () => {
+        "
+Desenvolvimento:
+  say TEXTO      fala o texto; aceita --voice VOZ e --out ARQUIVO.wav
+  voice-test     fala as 20 frases de avaliação; aceita --voice VOZ e --out PASTA
+"
+    };
+}
+
+pub const USAGE: &str = concat!(
+    "\
 Daemon, assistente pessoal por voz
 
 Uso: daemond <comando> [--config ARQUIVO]
@@ -12,16 +31,41 @@ Comandos:
   check-config   valida a configuração e sai
   help           mostra esta ajuda
   version        mostra a versão
-
+",
+    dev_usage!(),
+    "
 Variáveis:
-  DAEMON_LOG     nível dos logs, como info ou debug (padrão: info)";
+  DAEMON_LOG     nível dos logs, como info ou debug (padrão: info)"
+);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Run { config: Option<PathBuf> },
-    CheckConfig { config: Option<PathBuf> },
+    Run {
+        config: Option<PathBuf>,
+    },
+    CheckConfig {
+        config: Option<PathBuf>,
+    },
+    #[cfg(feature = "dev-text")]
+    Say {
+        text: String,
+        options: Options,
+    },
+    #[cfg(feature = "dev-text")]
+    VoiceTest {
+        options: Options,
+    },
     Help,
     Version,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub config: Option<PathBuf>,
+    #[cfg(feature = "dev-text")]
+    pub voice: Option<String>,
+    #[cfg(feature = "dev-text")]
+    pub out: Option<PathBuf>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
@@ -30,27 +74,54 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         bail!("informe um comando\n\n{USAGE}");
     };
     let command = command.to_string_lossy().into_owned();
-    match command.as_str() {
-        "help" | "--help" | "-h" => return Ok(Command::Help),
-        "version" | "--version" | "-V" => return Ok(Command::Version),
-        "run" | "check-config" => {}
+    Ok(match command.as_str() {
+        "help" | "--help" | "-h" => Command::Help,
+        "version" | "--version" | "-V" => Command::Version,
+        "run" => Command::Run {
+            config: options(args, false)?.config,
+        },
+        "check-config" => Command::CheckConfig {
+            config: options(args, false)?.config,
+        },
+        #[cfg(feature = "dev-text")]
+        "say" => match args.next() {
+            Some(text) => Command::Say {
+                text: text.to_string_lossy().into_owned(),
+                options: options(args, true)?,
+            },
+            None => bail!("informe o texto a falar"),
+        },
+        #[cfg(feature = "dev-text")]
+        "voice-test" => Command::VoiceTest {
+            options: options(args, true)?,
+        },
         other => bail!("comando desconhecido: {other}\n\n{USAGE}"),
-    }
-    let mut config = None;
-    while let Some(arg) = args.next() {
-        if arg != "--config" {
-            bail!("opção desconhecida: {}\n\n{USAGE}", arg.to_string_lossy());
-        }
-        match args.next() {
-            Some(path) => config = Some(PathBuf::from(path)),
-            None => bail!("--config precisa do caminho de um arquivo"),
-        }
-    }
-    Ok(if command == "run" {
-        Command::Run { config }
-    } else {
-        Command::CheckConfig { config }
     })
+}
+
+fn options(
+    mut args: impl Iterator<Item = OsString>,
+    #[cfg_attr(not(feature = "dev-text"), expect(unused_variables))] speaks: bool,
+) -> Result<Options> {
+    let mut options = Options::default();
+    while let Some(arg) = args.next() {
+        let name = arg.to_string_lossy();
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| anyhow!("{name} precisa de um valor"))
+        };
+        match name.as_ref() {
+            "--config" => options.config = Some(value()?.into()),
+            #[cfg(feature = "dev-text")]
+            "--voice" if speaks => {
+                options.voice = Some(value()?.to_string_lossy().into_owned());
+            }
+            #[cfg(feature = "dev-text")]
+            "--out" if speaks => options.out = Some(value()?.into()),
+            _ => bail!("opção desconhecida: {name}\n\n{USAGE}"),
+        }
+    }
+    Ok(options)
 }
 
 #[cfg(test)]

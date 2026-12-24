@@ -6,12 +6,23 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Speaks text typed in the terminal. For development only: the product is voice-only.
+dev-text = ["dep:daemon-audio", "dep:daemon-speech", "dep:hound"]
+
 [dependencies]
 anyhow.workspace = true
+daemon-audio = { workspace = true, optional = true }
 daemon-config.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+daemon-domain.workspace = true
+daemon-speech = { workspace = true, optional = true }
+hound = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
 
 [lints]
 workspace = true

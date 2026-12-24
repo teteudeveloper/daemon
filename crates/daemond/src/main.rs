@@ -1,4 +1,8 @@
 mod cli;
+#[cfg(feature = "dev-text")]
+mod dev;
+#[cfg(any(test, feature = "dev-text"))]
+mod voice;
 
 use std::{env, io, path::PathBuf, process::ExitCode};
 
@@ -34,8 +38,35 @@ fn dispatch() -> Result<()> {
             info!(%origin, "configuration loaded");
             serve(&config)?;
         }
+        #[cfg(feature = "dev-text")]
+        Command::Say { text, options } => {
+            init_logging()?;
+            let (config, _) = load_config(options.config)?;
+            speak(dev::say(
+                &config,
+                options.voice.as_deref(),
+                options.out.as_deref(),
+                &text,
+            ))?;
+        }
+        #[cfg(feature = "dev-text")]
+        Command::VoiceTest { options } => {
+            init_logging()?;
+            let (config, _) = load_config(options.config)?;
+            speak(dev::test_voice(
+                &config,
+                options.voice.as_deref(),
+                options.out.as_deref(),
+            ))?;
+        }
     }
     Ok(())
+}
+
+#[cfg(feature = "dev-text")]
+#[tokio::main]
+async fn speak(speech: impl Future<Output = Result<()>>) -> Result<()> {
+    speech.await
 }
 
 /// A missing file is fine at the default location, but not when asked for by name.
@@ -63,7 +94,8 @@ fn init_logging() -> Result<()> {
         Ok(value) => {
             EnvFilter::try_new(&value).with_context(|| format!("DAEMON_LOG inválido: {value}"))?
         }
-        Err(env::VarError::NotPresent) => EnvFilter::new("info"),
+        // ONNX Runtime reports every memory allocation at the info level.
+        Err(env::VarError::NotPresent) => EnvFilter::new("info,ort=warn"),
         Err(error) => return Err(error).context("DAEMON_LOG inválido"),
     };
     tracing_subscriber::fmt()
