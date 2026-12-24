@@ -6,10 +6,13 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use daemon_actions::{AuditEntry, AuditLog, Stage};
+use daemon_actions::{AuditEntry, AuditLog, Stage, today};
 use daemon_brain::{
+    agent::{Agent, Progress, Step, Turn},
     commands,
     controls::{self, Control},
+    history::History,
+    prompt,
 };
 use daemon_config::{Config, load_pronunciations};
 use daemon_domain::{
@@ -21,13 +24,15 @@ use daemon_domain::{
     audio::AudioClip,
     language::Language,
     listening::{AudioInput, InputMode, SpeechEvent, UtteranceId},
+    model::{LanguageModel, ModelError, ToolCall},
     normalize::Normalizer,
-    speech::{SpeechToText, SttHint, SttPass},
+    speech::{SpeechToText, SttError, SttHint, SttPass, Transcript},
     state::AssistantState,
+    text::fold,
     wake::WakeMatcher,
 };
-use serde_json::Value;
-use tokio::sync::mpsc;
+use serde_json::{Value, json};
+use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, error, info, warn};
 
 use crate::{
@@ -48,12 +53,20 @@ const SECOND_LOOK_TOLERANCE: f64 = 0.1;
 const MAX_UNNAMED: u32 = 3;
 /// Longer than any tool waits to see its own effect.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Sentences written ahead of the one being synthesized.
+const SENTENCES: usize = 16;
+/// For each time the model is consulted, including loading it.
+const MODEL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the model can be trusted to still be loaded after its last use.
+/// Shorter than the time the server keeps it.
+const MODEL_STAYS: Duration = Duration::from_secs(25 * 60);
 
 /// Everything the orchestrator puts to work.
 pub struct Parts {
     pub voice: Voice,
     pub stt: Arc<dyn SpeechToText>,
     pub input: Arc<dyn AudioInput>,
+    pub model: Arc<dyn LanguageModel>,
     pub tools: Vec<Arc<dyn Tool>>,
     pub audit: AuditLog,
     pub config: Config,
@@ -67,6 +80,10 @@ pub struct Orchestrator {
     voice: Voice,
     stt: Arc<dyn SpeechToText>,
     input: Arc<dyn AudioInput>,
+    agent: Arc<Agent>,
+    history: History,
+    /// When the model was last used.
+    model_used: Option<Instant>,
     tools: HashMap<String, Arc<dyn Tool>>,
     audit: AuditLog,
     dictionary: PathBuf,
@@ -75,6 +92,8 @@ pub struct Orchestrator {
     rules: ConfirmationRules,
     state: AssistantState,
     pending: Option<AwaitingAction>,
+    /// The request that led to the pending question.
+    turn: Option<Request>,
     /// The pending question was already repeated once.
     asked_again: bool,
     /// Speech in progress.
@@ -84,12 +103,47 @@ pub struct Orchestrator {
     unnamed_requests: u32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Heard {
     id: UtteranceId,
     at: Instant,
     /// Addressed to the assistant, by name or as a continuation.
     accepted: bool,
+    /// The name was already looked for at the last pause, and was not there.
+    rejected: bool,
+    /// The transcription started at the last pause, in case it was the end.
+    draft: Option<Draft>,
+}
+
+/// A transcription in progress, given up when it is no longer needed.
+#[derive(Debug)]
+struct Draft(JoinHandle<Result<Transcript, SttError>>);
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Who asked for an action, which decides what happens to its result.
+#[derive(Debug)]
+enum Request {
+    /// Fixed rules understood it, so the result itself is the answer.
+    Direct(Turn),
+    /// The model continues from the result.
+    Model(Turn),
+}
+
+/// What came out of an attempt to act.
+enum Attempt {
+    Done(Report),
+    NeedsConfirmation(PendingAction),
+}
+
+struct Report {
+    said: String,
+    /// What the model gets to know: the data, or why it failed.
+    result: Result<Value, String>,
 }
 
 /// Follows the runtime's clock, which tests can control.
@@ -103,12 +157,15 @@ impl Orchestrator {
             voice,
             stt,
             input,
+            model,
             mut tools,
             audit,
             config,
             config_file,
             dictionary,
         } = parts;
+        // The ones about the assistant itself are only for the fixed rules.
+        let specs = tools.iter().map(|tool| tool.spec()).collect();
         tools.push(Arc::new(RenameTool { config_file }));
         tools.push(Arc::new(PronounceTool {
             dictionary: dictionary.clone(),
@@ -122,12 +179,18 @@ impl Orchestrator {
                 .map(|tool| (tool.spec().name, tool))
                 .collect(),
             audit,
+            agent: Arc::new(Agent::new(model, specs, config.llm.max_tool_calls)),
+            history: History::new(Duration::from_secs(
+                config.memory.conversation_idle_minutes * 60,
+            )),
+            model_used: None,
             dictionary,
             matcher: matcher(&config),
             rules: ConfirmationRules::new(&config.security.confirmation_words)?,
             config,
             state: AssistantState::Idle,
             pending: None,
+            turn: None,
             asked_again: false,
             heard: None,
             listening_since: now(),
@@ -141,6 +204,7 @@ impl Orchestrator {
         events: &mut mpsc::Receiver<SpeechEvent>,
         controls: &mut mpsc::Receiver<ControlRequest>,
     ) -> Result<()> {
+        self.prepare_model();
         loop {
             // An answer that began in time is waited for, even past the deadline.
             let deadline = self.deadline().filter(|_| self.heard.is_none());
@@ -161,6 +225,19 @@ impl Orchestrator {
                 () = sleep_until(deadline) => self.on_deadline().await,
             }
         }
+    }
+
+    /// Answers a written request, for development. Returns whether it was left
+    /// waiting for a confirmation, which is then given up.
+    #[cfg(feature = "dev-text")]
+    pub async fn answer_written(&mut self, request: &str) -> bool {
+        self.on_request(request).await;
+        let pending = self.pending.take();
+        if let Some(awaiting) = &pending {
+            self.forsake(awaiting, "the user cancelled it");
+        }
+        self.enter(AssistantState::Idle);
+        pending.is_some()
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -197,6 +274,7 @@ impl Orchestrator {
     fn mute(&mut self) {
         info!("microphone released");
         self.pending = None;
+        self.turn = None;
         self.heard = None;
         self.input.set_mode(InputMode::Released);
         self.enter(AssistantState::Muted);
@@ -208,6 +286,7 @@ impl Orchestrator {
         if let Some(awaiting) = expired {
             self.record_answer(&awaiting, Stage::Expired);
             info!("confirmation expired");
+            self.forsake(&awaiting, "the user did not confirm it in time");
             let user = &self.config.assistant.address_user_as;
             let text = format!("Não ouvi a confirmação, {user}. Cancelei.");
             self.say(&text).await;
@@ -224,14 +303,26 @@ impl Orchestrator {
                     id,
                     at,
                     accepted: false,
+                    rejected: false,
+                    draft: None,
                 });
             }
             SpeechEvent::Started { .. } => {}
-            SpeechEvent::Opening { id, clip } => self.on_opening(id, clip).await,
-            SpeechEvent::Finished { id, clip } => {
+            SpeechEvent::Glimpse { id, clip } => {
+                let undecided = |heard: &Heard| heard.id == id && !heard.accepted;
+                if self.heard.as_ref().is_some_and(undecided) {
+                    self.accept(clip).await;
+                }
+            }
+            SpeechEvent::Paused { id, clip } => self.on_pause(id, clip).await,
+            SpeechEvent::Opening { id, clip, settled } => {
+                self.on_opening(id, clip, settled).await;
+            }
+            SpeechEvent::Finished { id, clip, settled } => {
                 let heard = self.heard.take_if(|heard| heard.id == id);
-                if let Some(heard) = heard.filter(|heard| heard.accepted) {
-                    self.on_utterance(heard, clip).await;
+                if let Some(mut heard) = heard.filter(|heard| heard.accepted) {
+                    let draft = heard.draft.take().filter(|_| settled);
+                    self.on_utterance(heard.at, clip, draft).await;
                 }
             }
             SpeechEvent::Dropped { id } => {
@@ -244,10 +335,40 @@ impl Orchestrator {
     }
 
     /// Decides whether the speech in progress is meant for the assistant.
-    async fn on_opening(&mut self, id: UtteranceId, clip: AudioClip) {
-        if self.heard.is_none_or(|heard| heard.id != id) {
+    async fn on_opening(&mut self, id: UtteranceId, clip: AudioClip, settled: bool) {
+        let Some(heard) = self.heard.as_ref().filter(|heard| heard.id == id) else {
+            return;
+        };
+        if heard.accepted {
             return;
         }
+        let known = heard.rejected && settled;
+        if known || !self.accept(clip).await {
+            self.input.discard(id);
+            self.heard = None;
+        }
+    }
+
+    /// Gets ahead with the transcription, in case the person has finished.
+    /// Nothing is rejected yet, since the name may come after the pause.
+    async fn on_pause(&mut self, id: UtteranceId, clip: AudioClip) {
+        let Some(heard) = self.heard.as_ref().filter(|heard| heard.id == id) else {
+            return;
+        };
+        let accepted = heard.accepted || self.accept(clip.clone()).await;
+        let draft = accepted.then(|| {
+            let (stt, hint) = (Arc::clone(&self.stt), self.hint(SttPass::Full));
+            Draft(tokio::spawn(
+                async move { stt.transcribe(clip, hint).await },
+            ))
+        });
+        if let Some(heard) = &mut self.heard {
+            heard.rejected = !accepted;
+            heard.draft = draft;
+        }
+    }
+
+    async fn accept(&mut self, clip: AudioClip) -> bool {
         let accepted = match self.state {
             AssistantState::AwaitingConfirmation { .. } | AssistantState::FollowUp { .. } => true,
             _ => self.is_called(clip).await,
@@ -258,11 +379,16 @@ impl Orchestrator {
             }
             if self.state == AssistantState::Idle {
                 self.enter(AssistantState::Listening);
+                // While the person is still talking, so it costs no waiting.
+                if self
+                    .model_used
+                    .is_none_or(|last| now() >= last + MODEL_STAYS)
+                {
+                    self.prepare_model();
+                }
             }
-        } else {
-            self.input.discard(id);
-            self.heard = None;
         }
+        accepted
     }
 
     async fn is_called(&self, clip: AudioClip) -> bool {
@@ -283,12 +409,20 @@ impl Orchestrator {
         }
     }
 
-    async fn on_utterance(&mut self, heard: Heard, clip: AudioClip) {
+    async fn on_utterance(&mut self, at: Instant, clip: AudioClip, draft: Option<Draft>) {
+        let started = now();
         let previous = self.state;
         if !matches!(previous, AssistantState::AwaitingConfirmation { .. }) {
             self.enter(AssistantState::Transcribing);
         }
-        let text = match self.stt.transcribe(clip, self.hint(SttPass::Full)).await {
+        let transcript = match draft {
+            Some(mut draft) => (&mut draft.0)
+                .await
+                .unwrap_or_else(|error| Err(SttError::Failed(error.to_string()))),
+            None => self.stt.transcribe(clip, self.hint(SttPass::Full)).await,
+        };
+        info!(waited = ?(now() - started), "request transcribed");
+        let text = match transcript {
             Ok(transcript) => transcript.text,
             Err(error) => {
                 error!(%error, "transcription failed");
@@ -301,7 +435,7 @@ impl Orchestrator {
 
         match previous {
             AssistantState::AwaitingConfirmation { .. } => {
-                self.on_reply(&request, heard.at).await;
+                self.on_reply(&request, at).await;
             }
             AssistantState::FollowUp { .. } if request.is_empty() && !was_named => {
                 self.enter(previous);
@@ -335,7 +469,7 @@ impl Orchestrator {
         }
         match controls::recognize(request) {
             Some(Control::Rename { name }) => {
-                self.propose(RenameTool::NAME, RenameTool::arguments(&name))
+                self.direct(request, RenameTool::NAME, RenameTool::arguments(&name))
                     .await;
             }
             Some(Control::StopListening) => {
@@ -347,37 +481,182 @@ impl Orchestrator {
             }
             Some(Control::Pronounce { term, spoken }) => {
                 let args = PronounceTool::arguments(&term, &spoken);
-                self.propose(PronounceTool::NAME, args).await;
+                self.direct(request, PronounceTool::NAME, args).await;
             }
             None => match commands::recognize(request) {
                 Some(command) => {
                     let (tool, args) = tool_request(command);
-                    self.propose(tool, args).await;
+                    self.direct(request, tool, args).await;
                 }
-                // Until there is a language model, what was understood is read back.
-                None => {
-                    self.respond(&format!(
-                        "Entendi: {request}. Ainda não sei fazer isso, {user}."
-                    ))
-                    .await;
-                }
+                None => self.converse(Turn::new(request)).await,
             },
         }
     }
 
-    async fn propose(&mut self, name: &str, args: Value) {
+    /// Runs what fixed rules understood, without the model.
+    async fn direct(&mut self, request: &str, name: &str, args: Value) {
+        let call = ToolCall {
+            tool: name.to_owned(),
+            args: args.clone(),
+        };
+        let turn = Turn::with_call(request, call);
+        match self.attempt(name, args).await {
+            Attempt::Done(report) => self.answer(turn, name, report).await,
+            Attempt::NeedsConfirmation(pending) => {
+                self.ask(pending, Request::Direct(turn)).await;
+            }
+        }
+    }
+
+    /// Says the result of a direct request, which the model may need later.
+    async fn answer(&mut self, mut turn: Turn, tool: &str, report: Report) {
+        if self.agent.offers(tool) {
+            note(&mut turn, tool, report.result);
+            self.history.add(turn.close(&report.said), now());
+        }
+        self.respond(&report.said).await;
+    }
+
+    /// Alternates between the model and the tools until there is an answer.
+    async fn converse(&mut self, mut turn: Turn) {
+        // Nobody is listening to requests meanwhile.
+        self.input.set_mode(InputMode::Paused);
+        // Said if the model fails after something was already done.
+        let mut done = String::new();
+        let trouble = loop {
+            self.enter(AssistantState::Thinking);
+            match self.agent.next(&mut turn) {
+                Step::Call(ToolCall { tool, args }) => match self.attempt(&tool, args).await {
+                    Attempt::Done(report) => {
+                        if report.result.is_ok() {
+                            done = report.said;
+                        }
+                        note(&mut turn, &tool, report.result);
+                    }
+                    Attempt::NeedsConfirmation(pending) => {
+                        self.ask(pending, Request::Model(turn)).await;
+                        return;
+                    }
+                },
+                Step::Think => match self.think(&mut turn).await {
+                    Ok(Progress::Answered) => {
+                        self.history.add(turn.into_messages(), now());
+                        self.listen_again().await;
+                        self.follow_up();
+                        return;
+                    }
+                    Ok(Progress::Continue) => {}
+                    Ok(Progress::Unfounded) => break "Não consegui fazer isso",
+                    Err(error) => {
+                        error!(%error, "the model failed");
+                        break match error {
+                            ModelError::Unavailable(_) => {
+                                "A inteligência local não está respondendo, \
+                                 mas os comandos diretos continuam funcionando"
+                            }
+                            ModelError::ModelNotFound(_) => {
+                                "O modelo de linguagem não está instalado, \
+                                 mas os comandos diretos continuam funcionando"
+                            }
+                            ModelError::Remote(_) => {
+                                "O modelo configurado roda fora deste computador, \
+                                 então não vou usá-lo"
+                            }
+                            ModelError::InvalidResponse(_) => {
+                                "A inteligência local falhou no meio da resposta"
+                            }
+                        };
+                    }
+                },
+                Step::Confused => break "Não entendi bem o pedido. Pode dizer de outro jeito",
+                Step::TooManyCalls => break "Parei no meio, porque o pedido tem passos demais",
+            }
+        };
+        let text = if done.is_empty() {
+            self.address(&format!("{trouble}."))
+        } else {
+            format!("{done} {}", self.address(&format!("{trouble}.")))
+        };
+        self.history.add(turn.close(&text), now());
+        self.respond(&text).await;
+    }
+
+    /// Consults the model, speaking its answer while it is still being written.
+    async fn think(&mut self, turn: &mut Turn) -> Result<Progress, ModelError> {
+        let started = now();
+        let system = self.instructions();
+        let history = self.history.messages(started);
+        let (speak, mut sentences) = mpsc::channel::<String>(SENTENCES);
+        let (relay, texts) = mpsc::channel(1);
+        let (agent, voice, state) = (&self.agent, &self.voice, &mut self.state);
+        let title = fold(&self.config.assistant.address_user_as);
+        let relay = async move {
+            while let Some(sentence) = sentences.recv().await {
+                // The model sometimes leaves the title alone, after the answer.
+                if fold(&sentence) == title {
+                    continue;
+                }
+                if *state != AssistantState::Speaking {
+                    info!(waited = ?(now() - started), "answer started");
+                    *state = AssistantState::Speaking;
+                }
+                if relay.send(sentence).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let think = tokio::time::timeout(MODEL_TIMEOUT, agent.think(system, history, turn, speak));
+        let (progress, (), spoken) = tokio::join!(think, relay, voice.say_all(texts));
+        if let Err(error) = spoken {
+            error!(error = format!("{error:#}"), "could not speak");
+        }
+        let progress = progress
+            .unwrap_or_else(|_| Err(ModelError::Unavailable("tempo esgotado".to_owned())))?;
+        self.model_used = Some(now());
+        Ok(progress)
+    }
+
+    fn instructions(&self) -> String {
+        let date = today().unwrap_or_else(|error| {
+            warn!(%error, "could not tell the date");
+            String::new()
+        });
+        prompt::system(&prompt::Context {
+            name: &self.config.assistant.name,
+            user: &self.config.assistant.address_user_as,
+            language: "português do Brasil",
+            date: &date,
+        })
+    }
+
+    /// Loads the model in the background. Failing is not a problem yet: whoever
+    /// needs it will find out.
+    fn prepare_model(&mut self) {
+        self.model_used = Some(now());
+        let (agent, system) = (Arc::clone(&self.agent), self.instructions());
+        tokio::spawn(async move {
+            match agent.prepare(system).await {
+                Ok(()) => info!("language model ready"),
+                Err(error) => warn!(%error, "language model not ready"),
+            }
+        });
+    }
+
+    /// Finds out what a request would do and, if it is harmless, does it.
+    async fn attempt(&mut self, name: &str, args: Value) -> Attempt {
         let Some(tool) = self.tools.get(name).cloned() else {
             error!(tool = name, "unknown tool");
-            self.respond_failure().await;
-            return;
+            return Attempt::Done(self.failure());
         };
         let asked = args.clone();
         let decision = tokio::time::timeout(TOOL_TIMEOUT, propose(tool.as_ref(), args))
             .await
             .unwrap_or(Err(ToolError::TimedOut));
-        match decision {
+        Attempt::Done(match decision {
             Ok(Decision::Approved(action)) => self.execute(action, Stage::Allowed).await,
-            Ok(Decision::NeedsConfirmation(pending)) => self.ask(pending).await,
+            Ok(Decision::NeedsConfirmation(pending)) => {
+                return Attempt::NeedsConfirmation(pending);
+            }
             Ok(Decision::Forbidden { reason }) => {
                 self.record(&AuditEntry {
                     action: None,
@@ -386,27 +665,31 @@ impl Orchestrator {
                     stage: Stage::Forbidden,
                     detail: Some(&reason),
                 });
-                self.respond_refusal(&reason).await;
+                self.refusal(&reason)
             }
             // Nothing was done, because there was nothing to act on.
-            Err(ToolError::Refused(reason)) => self.respond_refusal(&reason).await,
+            Err(ToolError::Refused(reason)) => self.refusal(&reason),
             Err(error) => {
                 error!(tool = name, %error, "could not prepare the action");
-                self.respond_failure().await;
+                self.failure()
             }
+        })
+    }
+
+    fn refusal(&self, reason: &str) -> Report {
+        let user = &self.config.assistant.address_user_as;
+        Report {
+            said: format!("Não deu, {user}: {}.", reason.trim_end_matches('.')),
+            result: Err(reason.to_owned()),
         }
     }
 
-    async fn respond_refusal(&mut self, reason: &str) {
+    fn failure(&self) -> Report {
         let user = &self.config.assistant.address_user_as;
-        let text = format!("Não deu, {user}: {}.", reason.trim_end_matches('.'));
-        self.respond(&text).await;
-    }
-
-    async fn respond_failure(&mut self) {
-        let user = &self.config.assistant.address_user_as;
-        let text = format!("Não consegui concluir, {user}. Os detalhes estão no registro.");
-        self.respond(&text).await;
+        Report {
+            said: format!("Não consegui concluir, {user}. Os detalhes estão no registro."),
+            result: Err("a ação falhou".to_owned()),
+        }
     }
 
     /// Returns whether the entry was written.
@@ -431,7 +714,7 @@ impl Orchestrator {
         });
     }
 
-    async fn ask(&mut self, pending: PendingAction) {
+    async fn ask(&mut self, pending: PendingAction, request: Request) {
         let user = &self.config.assistant.address_user_as;
         let question = format!("{} Confirma, {user}?", pending.description());
         // Without hearing the question, nobody can answer it.
@@ -440,6 +723,7 @@ impl Orchestrator {
             return;
         }
         self.asked_again = false;
+        self.turn = Some(request);
         self.await_reply(pending.question_finished(now(), self.window()));
     }
 
@@ -453,6 +737,7 @@ impl Orchestrator {
         if self.say(&text).await {
             self.await_reply(awaiting.question_repeated(now(), self.window()));
         } else {
+            self.turn = None;
             self.enter(AssistantState::Idle);
         }
     }
@@ -469,6 +754,17 @@ impl Orchestrator {
         self.pending = Some(awaiting);
     }
 
+    /// Keeps, for the model, that what was asked for was not done.
+    fn forsake(&mut self, awaiting: &AwaitingAction, reason: &str) {
+        let (tool, _) = awaiting.proposal();
+        if let Some(Request::Model(mut turn) | Request::Direct(mut turn)) = self.turn.take()
+            && self.agent.offers(tool)
+        {
+            turn.failed(tool, reason);
+            self.history.add(turn.close("Cancelado."), now());
+        }
+    }
+
     async fn on_reply(&mut self, spoken: &str, heard_at: Instant) {
         let Some(awaiting) = self.pending.take() else {
             self.enter(AssistantState::Idle);
@@ -478,12 +774,30 @@ impl Orchestrator {
         let reply = self.rules.read(spoken);
         if heard_at >= awaiting.expires_at() {
             self.record_answer(&awaiting, Stage::Expired);
+            self.forsake(&awaiting, "the user did not confirm it in time");
         } else if reply == Reply::Cancel {
             self.record_answer(&awaiting, Stage::Cancelled);
+            self.forsake(&awaiting, "the user cancelled it");
         }
         match awaiting.resolve(reply, heard_at) {
-            Resolution::Approved(action) => self.execute(action, Stage::Confirmed).await,
-            Resolution::Cancelled => self.respond(&format!("Cancelado, {user}.")).await,
+            Resolution::Approved(action) => {
+                let tool = action.tool().to_owned();
+                let report = self.execute(action, Stage::Confirmed).await;
+                match self.turn.take() {
+                    // Without anything to say, the computer is being turned off.
+                    Some(Request::Model(mut turn)) if !report.said.is_empty() => {
+                        note(&mut turn, &tool, report.result);
+                        self.converse(turn).await;
+                    }
+                    Some(Request::Model(turn) | Request::Direct(turn)) => {
+                        self.answer(turn, &tool, report).await;
+                    }
+                    None => self.respond(&report.said).await,
+                }
+            }
+            Resolution::Cancelled => {
+                self.respond(&format!("Cancelado, {user}.")).await;
+            }
             Resolution::Expired => {
                 self.respond(&format!("O prazo acabou, {user}. Cancelei."))
                     .await;
@@ -495,12 +809,11 @@ impl Orchestrator {
         }
     }
 
-    async fn execute(&mut self, action: ApprovedAction, approval: Stage) {
+    async fn execute(&mut self, action: ApprovedAction, approval: Stage) -> Report {
         let name = action.tool().to_owned();
         let Some(tool) = self.tools.get(&name).cloned() else {
             error!(tool = name, "unknown tool");
-            self.respond_failure().await;
-            return;
+            return self.failure();
         };
         let (id, args) = (action.id(), action.args().clone());
         let entry = |stage, detail| AuditEntry {
@@ -513,9 +826,7 @@ impl Orchestrator {
         self.enter(AssistantState::Executing { action_id: id });
         // Written before, because turning off the computer leaves no time after.
         if !self.record(&entry(approval, None)) && approval == Stage::Confirmed {
-            self.respond_refusal("não consegui registrar a ação, então não a executei")
-                .await;
-            return;
+            return self.refusal("não consegui registrar a ação, então não a executei");
         }
 
         let context = ToolContext {
@@ -529,24 +840,32 @@ impl Orchestrator {
             Ok(ToolOutcome::Verified { data }) => {
                 info!(tool = name, "action completed");
                 self.record(&entry(Stage::Verified, None));
-                let text = self.describe_success(&name, &data);
-                self.respond(&text).await;
+                Report {
+                    said: self.describe_success(&name, &data),
+                    result: Ok(data),
+                }
             }
-            Ok(ToolOutcome::Unverified { data, reason }) => {
+            Ok(ToolOutcome::Unverified { mut data, reason }) => {
                 warn!(tool = name, reason, "action not verified");
                 self.record(&entry(Stage::Unverified, Some(&reason)));
-                let text = match data["summary"].as_str() {
+                let said = match data["summary"].as_str() {
                     Some(summary) => self.address(summary),
                     None => "Fiz o pedido, mas não consegui verificar o resultado.".to_owned(),
                 };
-                self.respond(&text).await;
+                if let Some(data) = data.as_object_mut() {
+                    data.insert("verified".to_owned(), json!(false));
+                }
+                Report {
+                    said,
+                    result: Ok(data),
+                }
             }
             Err(error) => {
                 error!(tool = name, %error, "action failed");
                 self.record(&entry(Stage::Failed, Some(&error.to_string())));
                 match error {
-                    ToolError::Refused(reason) => self.respond_refusal(&reason).await,
-                    _ => self.respond_failure().await,
+                    ToolError::Refused(reason) => self.refusal(&reason),
+                    _ => self.failure(),
                 }
             }
         }
@@ -587,6 +906,11 @@ impl Orchestrator {
         if !text.is_empty() {
             self.say(text).await;
         }
+        self.follow_up();
+    }
+
+    /// Stays available for a while without needing the name.
+    fn follow_up(&mut self) {
         if self.unnamed_requests >= MAX_UNNAMED {
             self.unnamed_requests = 0;
             self.enter(AssistantState::Idle);
@@ -607,12 +931,24 @@ impl Orchestrator {
         if let Err(error) = &result {
             error!(error = format!("{error:#}"), "could not speak");
         }
+        self.listen_again().await;
+        self.enter(previous);
+        result.is_ok()
+    }
+
+    async fn listen_again(&mut self) {
         tokio::time::sleep(ECHO_TAIL).await;
         self.input.set_mode(InputMode::Listening);
         self.heard = None;
         self.listening_since = now();
-        self.enter(previous);
-        result.is_ok()
+    }
+}
+
+/// Leaves the result of a tool where the model will see it.
+fn note(turn: &mut Turn, tool: &str, result: Result<Value, String>) {
+    match result {
+        Ok(data) => turn.succeeded(tool, data),
+        Err(reason) => turn.failed(tool, &reason),
     }
 }
 

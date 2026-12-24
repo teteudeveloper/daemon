@@ -8,6 +8,7 @@ use daemon_actions::{
     Power, RenameFile, Runner, SystemInfo, TrashFile, Volume,
 };
 use daemon_audio::Speaker;
+use daemon_brain::Ollama;
 use daemon_config::{Config, XdgPaths, load_pronunciations};
 use daemon_domain::{action::Tool, normalize::Normalizer, speech::VoiceId};
 use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
@@ -66,6 +67,10 @@ pub async fn transcriber(config: &Config, paths: &XdgPaths) -> Result<Whisper> {
         threads: THREADS,
     })
     .await?)
+}
+
+pub fn model(config: &Config) -> Result<Ollama> {
+    Ok(Ollama::new(&config.llm.endpoint, &config.llm.model)?)
 }
 
 pub fn boundaries(config: &Config, paths: &XdgPaths) -> Boundaries {

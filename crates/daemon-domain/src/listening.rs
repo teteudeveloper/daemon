@@ -11,10 +11,26 @@ pub struct UtteranceId(pub u64);
 pub enum SpeechEvent {
     /// Someone started talking.
     Started { id: UtteranceId, at: Instant },
+    /// The first words, which usually include the name. Finding it now saves
+    /// doing it later, but not finding it means nothing yet.
+    Glimpse { id: UtteranceId, clip: AudioClip },
+    /// A pause that may be the end. Transcribing right away saves the time spent
+    /// making sure that the person really finished.
+    Paused { id: UtteranceId, clip: AudioClip },
     /// Enough speech to look for the name, sent before the person finishes.
-    Opening { id: UtteranceId, clip: AudioClip },
+    Opening {
+        id: UtteranceId,
+        clip: AudioClip,
+        /// Nothing was said since the last `Paused`.
+        settled: bool,
+    },
     /// The whole utterance, after the pause that ended it.
-    Finished { id: UtteranceId, clip: AudioClip },
+    Finished {
+        id: UtteranceId,
+        clip: AudioClip,
+        /// Nothing was said since the last `Paused`.
+        settled: bool,
+    },
     /// It was only a noise, or listening was interrupted.
     Dropped { id: UtteranceId },
 }

@@ -23,25 +23,47 @@ impl Voice {
     /// Starts with the first sentence while the others are still being
     /// synthesized, and returns when everything has been heard.
     pub async fn say(&self, raw: &str) -> Result<()> {
-        let sentences = self.normalizer.normalize(raw)?.sentences();
+        let (sender, texts) = mpsc::channel(1);
+        // Fails early, instead of staying silent.
+        self.normalizer.normalize(raw)?;
+        let send = async move {
+            // The receiver only leaves early when it has an error to report.
+            let _ = sender.send(raw.to_owned()).await;
+        };
+        tokio::join!(send, self.say_all(texts)).1.map(drop)
+    }
+
+    /// Speaks texts as they arrive, until there are no more. Returns whether
+    /// there was anything to say.
+    pub async fn say_all(&self, mut texts: mpsc::Receiver<String>) -> Result<bool> {
         let (ready, mut queue) = mpsc::channel(AHEAD);
 
         let synthesize = async move {
-            for sentence in sentences {
-                let clip = self.tts.synthesize(&sentence, &self.id).await?;
-                if ready.send(clip).await.is_err() {
-                    // Playback failed, and its error is the one worth reporting.
-                    break;
+            while let Some(raw) = texts.recv().await {
+                // Something like a lone emoji leaves nothing to be said.
+                let Ok(text) = self.normalizer.normalize(&raw) else {
+                    continue;
+                };
+                for sentence in text.sentences() {
+                    let clip = self.tts.synthesize(&sentence, &self.id).await?;
+                    if ready.send(clip).await.is_err() {
+                        // Playback failed, and its error is the one worth reporting.
+                        return anyhow::Ok(());
+                    }
                 }
             }
             anyhow::Ok(())
         };
         let play = async move {
+            let mut spoke = false;
             while let Some(clip) = queue.recv().await {
                 self.output.play(clip).await?;
+                spoke = true;
             }
-            self.output.drain().await?;
-            anyhow::Ok(())
+            if spoke {
+                self.output.drain().await?;
+            }
+            anyhow::Ok(spoke)
         };
         let (synthesized, played) = tokio::join!(synthesize, play);
         synthesized.context("não foi possível gerar a fala")?;
@@ -133,6 +155,27 @@ mod tests {
         assert!(position("play") < position("tts seis."), "{log:?}");
         assert_eq!(log.iter().filter(|entry| *entry == "play").count(), 6);
         assert_eq!(log.last().unwrap(), "drain");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_spoken_while_it_is_written() {
+        let (voice, log) = voice(false);
+        let (sender, texts) = mpsc::channel(1);
+        let write = async {
+            sender.send("Um.".to_owned()).await.unwrap();
+            while !log.lock().unwrap().contains(&"play".to_owned()) {
+                tokio::task::yield_now().await;
+            }
+            sender.send("🙂".to_owned()).await.unwrap();
+            sender.send("Dois.".to_owned()).await.unwrap();
+            drop(sender);
+        };
+        let (_, spoke) = tokio::join!(write, voice.say_all(texts));
+        assert!(spoke.unwrap());
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["tts Um.", "play", "tts Dois.", "play", "drain"]
+        );
     }
 
     #[tokio::test]

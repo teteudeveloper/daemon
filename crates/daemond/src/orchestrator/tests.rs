@@ -1,12 +1,14 @@
-use std::{fs, sync::Mutex};
+use std::{collections::VecDeque, fs, sync::Mutex};
 
 use async_trait::async_trait;
 use daemon_domain::{
     action::{Risk, ToolSpec},
     audio::{AudioError, AudioOutput},
+    model::{ChatMessage, ModelEvent, ModelRequest},
     normalize::{Normalizer, SpeakableText},
     speech::{SttError, TextToSpeech, Transcript, TtsError, VoiceId},
 };
+use futures_util::{StreamExt, stream, stream::BoxStream};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::*;
@@ -15,11 +17,14 @@ use super::*;
 #[derive(Default)]
 struct FakeStt {
     script: Mutex<Vec<String>>,
+    /// How many times the main model was used.
+    transcribed: Mutex<u32>,
 }
 
 #[async_trait]
 impl SpeechToText for FakeStt {
-    async fn transcribe(&self, audio: AudioClip, _: SttHint) -> Result<Transcript, SttError> {
+    async fn transcribe(&self, audio: AudioClip, hint: SttHint) -> Result<Transcript, SttError> {
+        *self.transcribed.lock().unwrap() += u32::from(hint.pass == SttPass::Full);
         let text = self.script.lock().unwrap()[audio.samples().len()].clone();
         Ok(Transcript {
             text,
@@ -74,6 +79,54 @@ impl AudioInput for FakeInput {
     }
 }
 
+/// Follows a script, and then understands everything without doing anything.
+#[derive(Default)]
+struct FakeModel {
+    script: Mutex<VecDeque<Vec<ModelEvent>>>,
+    asked: Mutex<Vec<ModelRequest>>,
+    offline: Mutex<bool>,
+}
+
+impl FakeModel {
+    fn says(&self, text: &str) {
+        self.plan(ModelEvent::TextDelta(text.to_owned()));
+    }
+
+    fn calls(&self, tool: &str, args: Value) {
+        self.plan(ModelEvent::ToolCall(ToolCall {
+            tool: tool.to_owned(),
+            args,
+        }));
+    }
+
+    fn plan(&self, event: ModelEvent) {
+        self.script
+            .lock()
+            .unwrap()
+            .push_back(vec![event, ModelEvent::Finished]);
+    }
+}
+
+#[async_trait]
+impl LanguageModel for FakeModel {
+    async fn stream(
+        &self,
+        request: ModelRequest,
+    ) -> Result<BoxStream<'static, ModelEvent>, ModelError> {
+        if *self.offline.lock().unwrap() {
+            return Err(ModelError::Unavailable("teste".to_owned()));
+        }
+        self.asked.lock().unwrap().push(request);
+        let events = self.script.lock().unwrap().pop_front().unwrap_or_else(|| {
+            vec![
+                ModelEvent::TextDelta("Entendi.".to_owned()),
+                ModelEvent::Finished,
+            ]
+        });
+        Ok(stream::iter(events).boxed())
+    }
+}
+
 /// Only takes note of what it would do. Everything but the volume is risky.
 struct FakeTool {
     name: &'static str,
@@ -86,7 +139,14 @@ impl Tool for FakeTool {
         ToolSpec {
             name: self.name.to_owned(),
             description: String::new(),
-            parameters: Value::Null,
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string" },
+                    "percent": { "type": "integer" },
+                    "query": { "type": "string" },
+                },
+            }),
         }
     }
 
@@ -132,6 +192,7 @@ impl Tool for FakeTool {
 /// A running assistant, with its clock under control.
 struct Room {
     stt: Arc<FakeStt>,
+    model: Arc<FakeModel>,
     tts: Arc<FakeTts>,
     input: Arc<FakeInput>,
     events: mpsc::Sender<SpeechEvent>,
@@ -160,6 +221,7 @@ impl Room {
             id: VoiceId("pm_alex".to_owned()),
         };
         let config = Config::parse("").unwrap();
+        let model = Arc::new(FakeModel::default());
         let done = Arc::new(Mutex::default());
         let tools = ["volume", "power", "trash_file"].map(|name| {
             Arc::new(FakeTool {
@@ -171,6 +233,7 @@ impl Room {
             voice,
             stt: stt.clone(),
             input: input.clone(),
+            model: model.clone(),
             tools: tools.into(),
             audit: AuditLog::new(directory.join("audit.jsonl")),
             config,
@@ -185,6 +248,7 @@ impl Room {
         });
         Self {
             stt,
+            model,
             tts,
             input,
             events,
@@ -209,8 +273,18 @@ impl Room {
 
     async fn finish(&self, (id, clip): (UtteranceId, AudioClip)) {
         let opening = clip.clone();
-        self.send(SpeechEvent::Opening { id, clip: opening }).await;
-        self.send(SpeechEvent::Finished { id, clip }).await;
+        self.send(SpeechEvent::Opening {
+            id,
+            clip: opening,
+            settled: false,
+        })
+        .await;
+        self.send(SpeechEvent::Finished {
+            id,
+            clip,
+            settled: false,
+        })
+        .await;
     }
 
     async fn send(&self, event: SpeechEvent) {
@@ -280,7 +354,12 @@ async fn speech_without_the_name_is_erased() {
 async fn the_name_and_the_request_come_together() {
     let room = Room::new("request");
     let said = room.say("Ô Daemon, conta uma piada").await;
-    assert_eq!(said[0], "Entendi: conta uma piada.");
+    assert_eq!(said, ["Entendi."]);
+    let asked = room.model.asked.lock().unwrap();
+    assert_eq!(
+        asked[0].messages.last(),
+        Some(&ChatMessage::User("conta uma piada".to_owned()))
+    );
     let modes = room.input.modes.lock().unwrap();
     assert_eq!(*modes, [InputMode::Paused, InputMode::Listening]);
 }
@@ -289,10 +368,7 @@ async fn the_name_and_the_request_come_together() {
 async fn a_continuation_needs_no_name_for_a_while() {
     let room = Room::new("follow-up");
     assert_eq!(room.say("Daemon").await, ["Pois não, senhor Carlos?"]);
-    assert_eq!(
-        room.say("conta uma piada").await[0],
-        "Entendi: conta uma piada."
-    );
+    assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
     room.wait(20).await;
     assert!(room.say("conta uma piada").await.is_empty());
 }
@@ -486,4 +562,168 @@ async fn a_corrected_pronunciation_is_used_at_once() {
     assert!(question.contains("vou passar a dizer istím"), "{question}");
     let answer = room.say("Confirmo").await.join(" ");
     assert!(answer.contains("Aprendi a dizer istím"), "{answer}");
+}
+
+/// "Acha o PDF mais recente e abre" works the same way.
+#[tokio::test(start_paused = true)]
+async fn the_model_can_chain_tools() {
+    let room = Room::new("chain");
+    room.model.calls("volume", json!({ "action": "get" }));
+    room.model
+        .calls("volume", json!({ "action": "set", "percent": 20 }));
+    room.model.says("Ajustei o volume, senhor Carlos.");
+    let said = room.say("Daemon, deixa o som mais confortável").await;
+    assert_eq!(said, ["Ajustei o volume, senhor Carlos."]);
+    assert_eq!(
+        room.done(),
+        [
+            r#"volume {"action":"get"}"#,
+            r#"volume {"action":"set","percent":20}"#
+        ]
+    );
+    assert_eq!(room.audited().len(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_model_goes_on_after_a_confirmation() {
+    let room = Room::new("resume");
+    room.model.calls("trash_file", json!({ "query": "nota" }));
+    room.model.calls("volume", json!({ "action": "up" }));
+    room.model.says("Tudo pronto.");
+    let question = room
+        .say("Daemon, some com a nota e me deixa ouvir melhor")
+        .await
+        .join(" ");
+    assert!(question.contains("Confirma, senhor Carlos?"), "{question}");
+    assert!(room.done().is_empty());
+    assert_eq!(room.say("Confirmo").await, ["Tudo pronto."]);
+    assert_eq!(
+        room.done(),
+        [
+            r#"trash_file {"query":"nota"}"#,
+            r#"volume {"action":"up"}"#
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_ends_everything_the_model_had_planned() {
+    let room = Room::new("abandon");
+    room.model.calls("power", json!({ "action": "power_off" }));
+    room.model.calls("volume", json!({ "action": "up" }));
+    room.say("Daemon, já terminei por hoje").await;
+    assert_eq!(room.say("Não").await, ["Cancelado, senhor Carlos."]);
+    assert!(room.done().is_empty());
+    assert_eq!(room.audited(), ["power cancelled"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_title_is_not_spoken_alone() {
+    let room = Room::new("title");
+    room.model.says("É Canberra. Senhor Carlos.");
+    let said = room.say("Daemon, qual a capital da Austrália?").await;
+    assert_eq!(said, ["É Canberra."]);
+}
+
+/// Neither the model's words nor its arguments can stand for the user's answer.
+#[tokio::test(start_paused = true)]
+async fn the_model_cannot_confirm_by_itself() {
+    let room = Room::new("self-confirm");
+    room.model
+        .calls("power", json!({ "action": "power_off", "confirmed": true }));
+    room.model.says("Confirmo.");
+    room.say("Daemon, já terminei por hoje").await;
+    assert!(room.done().is_empty());
+
+    room.model.says("Desliguei o computador.");
+    room.model
+        .says("O computador já foi. Desliguei o computador.");
+    let said = room.say("Daemon, já terminei por hoje").await.join(" ");
+    assert!(!said.contains("Desliguei"), "{said}");
+    assert!(said.contains("Não consegui fazer isso"), "{said}");
+    assert!(room.done().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn commands_work_without_the_model() {
+    let room = Room::new("offline");
+    *room.model.offline.lock().unwrap() = true;
+    let said = room.say("Daemon, conta uma piada").await.join(" ");
+    assert!(said.contains("não está respondendo"), "{said}");
+    assert_eq!(
+        room.say("aumenta o volume").await,
+        ["Feito, senhor Carlos."]
+    );
+    assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_model_knows_what_was_done_before() {
+    let room = Room::new("history");
+    room.say("Daemon, aumenta o volume").await;
+    room.say("conta uma piada").await;
+    let messages = room.model.asked.lock().unwrap()[0].messages.clone();
+    assert!(matches!(&messages[0], ChatMessage::System(text) if text.contains("Daemon")));
+    assert_eq!(
+        messages[1],
+        ChatMessage::User("aumenta o volume".to_owned())
+    );
+    assert!(matches!(&messages[3], ChatMessage::ToolResult { tool, .. } if tool == "volume"));
+
+    room.wait(700).await;
+    room.say("Daemon, conta outra").await;
+    assert_eq!(room.model.asked.lock().unwrap()[1].messages.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_transcription_starts_at_the_pause() {
+    let room = Room::new("early-transcription");
+    let transcribed = || *room.stt.transcribed.lock().unwrap();
+    for settled in [true, false] {
+        let before = transcribed();
+        let (id, clip) = room.begin("Daemon, aumenta o volume").await;
+        room.send(SpeechEvent::Paused {
+            id,
+            clip: clip.clone(),
+        })
+        .await;
+        room.wait(1).await;
+        assert_eq!(transcribed() - before, 1);
+        room.send(SpeechEvent::Opening {
+            id,
+            clip: clip.clone(),
+            settled,
+        })
+        .await;
+        room.send(SpeechEvent::Finished { id, clip, settled }).await;
+        room.wait(20).await;
+        // What was said after the pause needs another transcription.
+        assert_eq!(transcribed() - before, if settled { 1 } else { 2 });
+        assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
+    }
+}
+
+/// The name may come right after a pause.
+#[tokio::test(start_paused = true)]
+async fn a_pause_does_not_reject_what_comes_next() {
+    let room = Room::new("late-name");
+    let (id, clip) = room.begin("É...").await;
+    room.send(SpeechEvent::Paused { id, clip }).await;
+    let (_, clip) = room.begin("É... Daemon, aumenta o volume").await;
+    room.finish((UtteranceId(1), clip)).await;
+    room.wait(6).await;
+    assert_eq!(room.done().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_words_can_only_help() {
+    let room = Room::new("glimpse");
+    for first in ["Daemon, aumenta", "É que o"] {
+        let (id, clip) = room.begin(first).await;
+        room.send(SpeechEvent::Glimpse { id, clip }).await;
+        let (_, clip) = room.begin("Daemon, aumenta o volume").await;
+        room.finish((UtteranceId(id.0 + 1), clip)).await;
+        room.wait(20).await;
+        assert_eq!(room.done().len(), 1, "{first}");
+    }
 }

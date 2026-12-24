@@ -58,9 +58,9 @@ fn dispatch() -> Result<()> {
             block_on(dev::hear(&load_config(None)?.0, &files))?;
         }
         #[cfg(feature = "dev-text")]
-        Command::Try { request } => {
+        Command::Try { requests } => {
             init_logging()?;
-            block_on(dev::try_request(&load_config(None)?.0, &request))?;
+            block_on(dev::try_requests(load_config(None)?.0, &requests))?;
         }
         #[cfg(feature = "dev-text")]
         Command::WakeTest { config } => {
@@ -161,6 +161,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         voice,
         stt: Arc::new(transcriber),
         input: Arc::new(microphone),
+        model: Arc::new(engines::model(&config)?),
         tools: engines::tools(
             &engines::boundaries(&config, paths),
             &Arc::new(SystemRunner),

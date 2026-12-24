@@ -49,6 +49,13 @@ impl fmt::Display for Language {
     }
 }
 
+/// Too little speech to tell the language apart. Detecting it is as slow as the
+/// transcription itself, so it can be skipped.
+pub fn is_short(speech: Duration) -> bool {
+    const MIN_SPEECH: Duration = Duration::from_secs(2);
+    speech < MIN_SPEECH
+}
+
 /// Short phrases and uncertain detections fall back to the default language.
 pub fn choose_language(
     detected: Language,
@@ -57,9 +64,8 @@ pub fn choose_language(
     default: &Language,
 ) -> Language {
     const MIN_CONFIDENCE: f32 = 0.7;
-    const MIN_SPEECH: Duration = Duration::from_secs(2);
 
-    if confidence >= MIN_CONFIDENCE && speech >= MIN_SPEECH {
+    if confidence >= MIN_CONFIDENCE && !is_short(speech) {
         detected
     } else {
         default.clone()

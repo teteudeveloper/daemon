@@ -6,7 +6,7 @@ use std::{
 use async_trait::async_trait;
 use daemon_domain::{
     audio::AudioClip,
-    language::{Language, choose_language},
+    language::{Language, choose_language, is_short},
     speech::{SpeechToText, SttError, SttHint, SttPass, Transcript},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -26,6 +26,8 @@ const MIN_SAMPLES: usize = SAMPLE_RATE as usize * 11 / 10;
 /// The encoder yields 50 positions per second, up to 1500.
 const POSITIONS_PER_SECOND: f64 = 50.0;
 const MAX_POSITIONS: i32 = 1500;
+/// Silence kept before and after the speech of each clip.
+const PADDING: Duration = Duration::from_millis(600);
 /// Segments more likely to be noise than speech are ignored.
 const MAX_NO_SPEECH: f32 = 0.6;
 
@@ -163,13 +165,15 @@ impl Models {
                 }
             }
             SttPass::Full => {
-                let (detected, confidence) = detect(&mut self.main, &samples, self.threads)?;
-                let language = choose_language(
-                    detected,
-                    confidence,
-                    audio.duration(),
-                    &hint.default_language,
-                );
+                let speech = audio.duration().saturating_sub(PADDING);
+                let (language, confidence) = if is_short(speech) {
+                    (hint.default_language.clone(), 1.0)
+                } else {
+                    let (detected, confidence) = detect(&mut self.main, &samples, self.threads)?;
+                    let chosen =
+                        choose_language(detected, confidence, speech, &hint.default_language);
+                    (chosen, confidence)
+                };
                 let text = run(&mut self.main, &samples, &language, hint, self.threads, 0)?;
                 Transcript {
                     text,

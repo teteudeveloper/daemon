@@ -2,28 +2,29 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 
-use anyhow::{Context, Result, bail};
-use daemon_actions::SystemRunner;
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use daemon_actions::{AuditLog, SystemRunner};
 use daemon_audio::Microphone;
-use daemon_brain::commands::recognize;
-use daemon_config::{Config, XdgPaths};
+use daemon_config::{Config, XdgPaths, load_pronunciations};
 use daemon_domain::{
-    action::{ToolContext, ToolOutcome},
-    approval::{Decision, propose},
-    audio::AudioClip,
+    audio::{AudioClip, AudioError, AudioOutput},
     language::Language,
-    listening::SpeechEvent,
-    speech::{SpeechToText, SttHint, SttPass},
+    listening::{AudioInput, InputMode, SpeechEvent, UtteranceId},
+    normalize::{Normalizer, SpeakableText},
+    speech::{
+        SpeechToText, SttError, SttHint, SttPass, TextToSpeech, Transcript, TtsError, VoiceId,
+    },
 };
 use daemon_speech::Whisper;
 
 use crate::{
-    commands, engines,
-    orchestrator::{matcher, second_look},
+    engines,
+    orchestrator::{Orchestrator, Parts, matcher, second_look},
     voice::Voice,
 };
 
@@ -52,40 +53,88 @@ const PHRASES: [&str; 20] = [
     "Não tenho certeza, senhor Carlos. Prefiro verificar antes de responder.",
 ];
 
-/// Runs a written request. What needs confirmation is described but never done.
-pub async fn try_request(config: &Config, request: &str) -> Result<()> {
-    let Some(command) = recognize(request) else {
-        bail!("pedido não reconhecido pelos comandos diretos");
-    };
-    let started = Instant::now();
+/// Shows the answers instead of speaking them.
+struct Screen {
+    started: Mutex<Instant>,
+}
+
+#[async_trait]
+impl TextToSpeech for Screen {
+    async fn synthesize(&self, text: &SpeakableText, _: &VoiceId) -> Result<AudioClip, TtsError> {
+        let elapsed = self
+            .started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed();
+        println!("  [{:>5} ms] {}", elapsed.as_millis(), text.as_str());
+        AudioClip::new(vec![0.0], 24_000).map_err(|error| TtsError::Failed(error.to_string()))
+    }
+}
+
+/// There is no microphone nor speaker when requests are written.
+struct Nothing;
+
+#[async_trait]
+impl AudioOutput for Nothing {
+    async fn play(&self, _: AudioClip) -> Result<(), AudioError> {
+        Ok(())
+    }
+
+    async fn drain(&self) -> Result<(), AudioError> {
+        Ok(())
+    }
+
+    fn stop(&self) {}
+}
+
+impl AudioInput for Nothing {
+    fn set_mode(&self, _: InputMode) {}
+
+    fn discard(&self, _: UtteranceId) {}
+}
+
+#[async_trait]
+impl SpeechToText for Nothing {
+    async fn transcribe(&self, _: AudioClip, _: SttHint) -> Result<Transcript, SttError> {
+        Err(SttError::Failed("não há áudio neste comando".to_owned()))
+    }
+}
+
+/// Answers written requests exactly as the service would. As nobody can
+/// confirm, what needs a confirmation is never done.
+pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
     let paths = XdgPaths::from_env()?;
-    let tools = engines::tools(
-        &engines::boundaries(config, &paths),
-        &Arc::new(SystemRunner),
-    );
-    let (name, args) = commands::request(command);
-    println!("{name} {args}");
-    let tool = tools
-        .iter()
-        .find(|tool| tool.spec().name == name)
-        .context("ferramenta inexistente")?;
-    match propose(tool.as_ref(), args).await? {
-        Decision::Approved(action) => {
-            println!("livre: {}", action.args());
-            let context = ToolContext {
-                timeout: Duration::from_secs(15),
-                working_directory: PathBuf::from("/"),
-            };
-            let (kind, data) = match tool.execute(action, context).await? {
-                ToolOutcome::Verified { data } => ("verificado", data),
-                ToolOutcome::Unverified { data, .. } => ("não verificado", data),
-            };
-            println!("{kind} em {:?}: {data}", started.elapsed());
+    let screen = Arc::new(Screen {
+        started: Mutex::new(Instant::now()),
+    });
+    let mut orchestrator = Orchestrator::new(Parts {
+        voice: Voice {
+            normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
+            tts: screen.clone(),
+            output: Arc::new(Nothing),
+            id: VoiceId(String::new()),
+        },
+        stt: Arc::new(Nothing),
+        input: Arc::new(Nothing),
+        model: Arc::new(engines::model(&config)?),
+        tools: engines::tools(
+            &engines::boundaries(&config, &paths),
+            &Arc::new(SystemRunner),
+        ),
+        audit: AuditLog::new(paths.audit_file()),
+        config,
+        config_file: paths.config_file(),
+        dictionary: paths.pronunciation_file(),
+    })?;
+    for request in requests {
+        println!("{request}");
+        *screen
+            .started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        if orchestrator.answer_written(request).await {
+            println!("  (pede confirmação, não executado)");
         }
-        Decision::NeedsConfirmation(pending) => {
-            println!("pede confirmação, não executado: {}", pending.description());
-        }
-        Decision::Forbidden { reason } => println!("recusado: {reason}"),
     }
     Ok(())
 }
@@ -236,8 +285,6 @@ async fn write_wav(voice: &Voice, text: &str, file: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use daemon_domain::normalize::Normalizer;
-
     use super::*;
 
     #[test]
