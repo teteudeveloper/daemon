@@ -54,6 +54,8 @@ impl fmt::Debug for AudioClip {
 pub enum AudioError {
     #[error("nenhuma saída de áudio está disponível: {0}")]
     NoOutput(String),
+    #[error("não foi possível ouvir o microfone: {0}")]
+    Capture(String),
     #[error("falha ao tocar o áudio: {0}")]
     Playback(String),
 }

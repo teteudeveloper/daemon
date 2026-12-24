@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, time::Duration};
 
 /// Languages the assistant can answer in, plus any other one it may only understand.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -49,9 +49,41 @@ impl fmt::Display for Language {
     }
 }
 
+/// Short phrases and uncertain detections fall back to the default language.
+pub fn choose_language(
+    detected: Language,
+    confidence: f32,
+    speech: Duration,
+    default: &Language,
+) -> Language {
+    const MIN_CONFIDENCE: f32 = 0.7;
+    const MIN_SPEECH: Duration = Duration::from_secs(2);
+
+    if confidence >= MIN_CONFIDENCE && speech >= MIN_SPEECH {
+        detected
+    } else {
+        default.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreliable_detections_fall_back_to_the_default() {
+        let choose = |confidence, seconds| {
+            choose_language(
+                Language::English,
+                confidence,
+                Duration::from_secs(seconds),
+                &Language::Portuguese,
+            )
+        };
+        assert_eq!(choose(0.9, 3), Language::English);
+        assert_eq!(choose(0.5, 3), Language::Portuguese);
+        assert_eq!(choose(0.9, 1), Language::Portuguese);
+    }
 
     #[test]
     fn regional_tags_map_to_the_primary_language() {

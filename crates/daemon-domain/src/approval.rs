@@ -136,6 +136,14 @@ impl AwaitingAction {
         self.expires_at
     }
 
+    /// Restarts the countdown after the question was repeated.
+    pub fn question_repeated(self, now: Instant, window: Duration) -> Self {
+        Self {
+            expires_at: now + window,
+            ..self
+        }
+    }
+
     /// `heard_at` is when the user started answering, so that a slow
     /// transcription does not expire an answer given in time.
     pub fn resolve(self, reply: Reply, heard_at: Instant) -> Resolution {

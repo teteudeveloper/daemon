@@ -33,10 +33,10 @@ pub enum SttPass {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SttHint {
     pub pass: SttPass,
-    /// Skips language detection when the language is already known.
-    pub language: Option<Language>,
-    /// Names and terms the transcriber should favour.
-    pub vocabulary: Vec<String>,
+    /// Assumed when the detection is not reliable enough.
+    pub default_language: Language,
+    /// Lets the transcriber expect an unusual name.
+    pub assistant_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
