@@ -8,7 +8,7 @@ use crate::{ConfigError, Problem, parse_table, read_file};
 const DEFAULT_PRONUNCIATIONS: &str = include_str!("../../../config/pronunciation.toml");
 
 /// Text is only normalized in Portuguese for now, so this is the only section.
-const SECTION: &str = "pt-BR";
+pub(crate) const SECTION: &str = "pt-BR";
 
 /// Reads the user's dictionary over the built-in one. A missing file is fine.
 pub fn load_pronunciations(path: &Path) -> Result<Pronunciations, ConfigError> {
@@ -28,6 +28,11 @@ pub fn parse_pronunciations(text: &str) -> Result<Pronunciations, ConfigError> {
     }
     Pronunciations::new(entries)
         .map_err(|error| ConfigError::Invalid(vec![Problem::new(SECTION, error.to_string())]))
+}
+
+/// Whether the voice would be able to say it.
+pub fn valid_pronunciation(term: &str, spoken: &str) -> bool {
+    Pronunciations::new([(term.to_owned(), spoken.to_owned())]).is_ok()
 }
 
 fn section(table: Table, problems: &mut Vec<Problem>) -> Vec<(String, String)> {

@@ -70,6 +70,11 @@ impl XdgPaths {
         self.config_dir.join("pronunciation.toml")
     }
 
+    /// The record of the actions executed.
+    pub fn audit_file(&self) -> PathBuf {
+        self.data_dir.join("audit.jsonl")
+    }
+
     pub fn models_dir(&self) -> PathBuf {
         self.data_dir.join("models")
     }

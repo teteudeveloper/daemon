@@ -14,8 +14,8 @@ use std::{
 };
 
 pub use paths::{HomeNotFound, XdgPaths};
-pub use pronunciation::{load_pronunciations, parse_pronunciations};
-pub use save::save_assistant_name;
+pub use pronunciation::{load_pronunciations, parse_pronunciations, valid_pronunciation};
+pub use save::{save_assistant_name, save_pronunciation};
 pub use schema::{Assistant, Config, Llm, Memory, Security, Stt, Tts, Wake};
 
 /// The documented file shipped with the project is the single source of defaults.
