@@ -21,11 +21,14 @@ impl fmt::Debug for Transcript {
     }
 }
 
-/// Which of the two transcription passes is being requested.
+/// Which of the transcription passes is being requested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SttPass {
     /// Small model, only to look for the assistant's name.
     Wake,
+    /// Main model, also to look for the name, when other sounds cover it. Assumes
+    /// the default language, which cannot be told from a few unclear words.
+    CarefulWake,
     /// Main model, for the whole request.
     Full,
 }

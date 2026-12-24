@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use anyhow::{Context, Result};
 use daemon_domain::{
@@ -19,11 +22,22 @@ pub struct Voice {
     pub output: Arc<dyn AudioOutput>,
     /// The Portuguese one is always there.
     pub voices: HashMap<Language, VoiceId>,
+    /// What was said since the last time it started speaking.
+    pub said: Mutex<String>,
 }
 
 impl Voice {
     pub fn speaks(&self, language: &Language) -> bool {
         self.voices.contains_key(language)
+    }
+
+    /// The words already on their way to the speaker.
+    pub fn saying(&self) -> String {
+        self.words().clone()
+    }
+
+    fn words(&self) -> std::sync::MutexGuard<'_, String> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Says something in Portuguese.
@@ -55,6 +69,7 @@ impl Voice {
             .get(language)
             .with_context(|| format!("nenhuma voz para o idioma {language}"))?;
         let (ready, mut queue) = mpsc::channel(AHEAD);
+        self.words().clear();
 
         let synthesize = async move {
             while let Some(raw) = texts.recv().await {
@@ -62,6 +77,11 @@ impl Voice {
                 let Ok(text) = self.normalizer.normalize_in(&raw, language) else {
                     continue;
                 };
+                {
+                    let mut words = self.words();
+                    words.push_str(&raw);
+                    words.push(' ');
+                }
                 for sentence in text.sentences() {
                     let clip = self.tts.synthesize(&sentence, voice).await?;
                     if ready.send(clip).await.is_err() {
@@ -157,6 +177,7 @@ mod tests {
                 broken,
             }),
             voices: HashMap::from([(Language::Portuguese, VoiceId("pm_alex".to_owned()))]),
+            said: Mutex::default(),
         };
         (voice, log)
     }

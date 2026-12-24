@@ -13,7 +13,7 @@ mod voice;
 use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc};
 
 use anyhow::{Context, Result};
-use daemon_actions::{AuditLog, SystemRunner};
+use daemon_actions::AuditLog;
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths};
 use daemon_memory::SqliteMemory;
@@ -157,18 +157,19 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         engines::transcriber(&config, paths),
     )?;
     let vad_model = paths.models_dir().join("silero/silero_vad.onnx");
-    let (microphone, mut events) = Microphone::start(environment, vad_model)?;
+    let (microphone, events) = Microphone::start(environment, vad_model, paths.runtime_dir())?;
 
     info!(name = %config.assistant.name, "listening");
     let mut orchestrator = Orchestrator::new(Parts {
         voice,
         stt: Arc::new(transcriber),
         input: Arc::new(microphone),
+        events,
         model: Arc::new(engines::model(&config)?),
         memory: Arc::new(SqliteMemory::new(paths.memory_file())),
         tools: engines::tools(
             &engines::boundaries(&config, paths),
-            &Arc::new(SystemRunner),
+            &engines::sandbox(&config, paths),
         ),
         audit: AuditLog::new(paths.audit_file()),
         config,
@@ -176,7 +177,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         dictionary: paths.pronunciation_file(),
     })?;
     tokio::select! {
-        result = orchestrator.run(&mut events, &mut controls) => result?,
+        result = orchestrator.run(&mut controls) => result?,
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
     }

@@ -58,6 +58,11 @@ impl XdgPaths {
     }
 
     /// Where the running service can be reached.
+    /// For what only exists while the service runs.
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.runtime_dir.clone()
+    }
+
     pub fn control_socket(&self) -> PathBuf {
         self.runtime_dir.join("control.sock")
     }

@@ -1,11 +1,15 @@
 //! Builds the concrete adapters from the configuration.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::{Context, Result};
 use daemon_actions::{
-    Boundaries, CloseApplication, FindFile, ForceClose, Media, MoveFile, OpenApplication, OpenFile,
-    Power, RenameFile, Runner, SystemInfo, TrashFile, Volume,
+    Boundaries, CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile,
+    OpenApplication, OpenFile, Power, RemovePackage, RenameFile, RunCommand, RunFile, RunShell,
+    Sandbox, SystemInfo, SystemRunner, TrashFile, Volume,
 };
 use daemon_audio::Speaker;
 use daemon_brain::Ollama;
@@ -61,6 +65,7 @@ pub async fn voice(
         tts: Arc::new(tts),
         output: Arc::new(Speaker::new()?),
         voices,
+        said: Mutex::default(),
     })
 }
 
@@ -88,9 +93,19 @@ pub fn boundaries(config: &Config, paths: &XdgPaths) -> Boundaries {
 
 /// Every tool that acts on the system. The ones about the assistant itself
 /// belong to the orchestrator.
-pub fn tools<R: Runner + 'static>(boundaries: &Boundaries, runner: &Arc<R>) -> Vec<Arc<dyn Tool>> {
-    let runner = || -> Arc<dyn Runner> { runner.clone() };
+/// The limits of the commands that no specific tool covers.
+pub fn sandbox(config: &Config, paths: &XdgPaths) -> Sandbox {
+    Sandbox {
+        runner: Arc::new(SystemRunner),
+        home: paths.home().to_owned(),
+        protected: config.security.excluded_directories(paths),
+    }
+}
+
+pub fn tools(boundaries: &Boundaries, sandbox: &Sandbox) -> Vec<Arc<dyn Tool>> {
+    let runner = || Arc::clone(&sandbox.runner);
     let boundaries = || boundaries.clone();
+    let sandbox = || sandbox.clone();
     vec![
         Arc::new(SystemInfo),
         Arc::new(Volume { runner: runner() }),
@@ -116,5 +131,13 @@ pub fn tools<R: Runner + 'static>(boundaries: &Boundaries, runner: &Arc<R>) -> V
         Arc::new(RenameFile {
             boundaries: boundaries(),
         }),
+        Arc::new(RunFile {
+            boundaries: boundaries(),
+            sandbox: sandbox(),
+        }),
+        Arc::new(RunCommand { sandbox: sandbox() }),
+        Arc::new(RunShell { sandbox: sandbox() }),
+        Arc::new(InstallPackage { runner: runner() }),
+        Arc::new(RemovePackage { runner: runner() }),
     ]
 }

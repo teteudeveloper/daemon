@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use daemon_actions::{AuditLog, SystemRunner};
+use daemon_actions::AuditLog;
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths, load_pronunciations};
 use daemon_domain::{
@@ -116,14 +116,16 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
             tts: screen.clone(),
             output: Arc::new(Nothing),
             voices: HashMap::from([(Language::Portuguese, VoiceId(String::new()))]),
+            said: Mutex::default(),
         },
         stt: Arc::new(Nothing),
         input: Arc::new(Nothing),
+        events: mpsc::channel(1).1,
         model: Arc::new(engines::model(&config)?),
         memory: Arc::new(SqliteMemory::new(paths.memory_file())),
         tools: engines::tools(
             &engines::boundaries(&config, &paths),
-            &Arc::new(SystemRunner),
+            &engines::sandbox(&config, &paths),
         ),
         audit: AuditLog::new(paths.audit_file()),
         config,
@@ -196,7 +198,11 @@ async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result
     let first_look = matcher(config);
     let second_look = second_look(config, &first_look);
     let mut called = true;
-    for (pass, matcher) in [(SttPass::Wake, first_look), (SttPass::Full, second_look)] {
+    for (pass, matcher) in [
+        (SttPass::Wake, &first_look),
+        (SttPass::CarefulWake, &first_look),
+        (SttPass::Full, &second_look),
+    ] {
         let started = Instant::now();
         let hint = SttHint {
             pass,
@@ -205,8 +211,8 @@ async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result
         };
         let transcript = whisper.transcribe(clip.clone(), hint).await?;
         let found = matcher.find(&transcript.text).is_some();
-        // As in the service, both models must agree.
-        called &= found;
+        // As in the service, both must agree. The careful one is for interruptions.
+        called &= found || pass == SttPass::CarefulWake;
         println!(
             "  {pass:?}: {} [{} {:.2}, {} ms] {}",
             if found { "NOME" } else { "----" },
@@ -242,6 +248,7 @@ pub async fn test_wake(config: &Config) -> Result<()> {
     let (_microphone, mut events) = Microphone::start(
         engines::onnx_environment()?,
         paths.models_dir().join("silero/silero_vad.onnx"),
+        paths.runtime_dir(),
     )?;
     println!("Pode falar. Ctrl+C encerra.");
     let (mut called, mut total) = (0, 0);

@@ -1,8 +1,8 @@
 //! Which tool serves each command, and with what arguments.
 
 use daemon_actions::{
-    CloseApplication, FindFile, ForceClose, Media, MoveFile, OpenApplication, OpenFile, Power,
-    RenameFile, SystemInfo, TrashFile, Volume,
+    CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile, OpenApplication,
+    OpenFile, Power, RemovePackage, RenameFile, RunFile, SystemInfo, TrashFile, Volume,
 };
 use daemon_brain::commands::{Command, MediaAction, PowerAction, Topic, VolumeChange};
 use serde_json::{Value, json};
@@ -26,6 +26,9 @@ pub fn request(command: Command) -> (&'static str, Value) {
         }
         Command::FindFile { query } => (FindFile::NAME, json!({ "query": query })),
         Command::TrashFile { query } => (TrashFile::NAME, json!({ "query": query })),
+        Command::RunFile { query } => (RunFile::NAME, json!({ "query": query })),
+        Command::InstallPackage { name } => (InstallPackage::NAME, json!({ "package": name })),
+        Command::RemovePackage { name } => (RemovePackage::NAME, json!({ "package": name })),
         Command::MoveFile { query, folder } => {
             (MoveFile::NAME, json!({ "query": query, "folder": folder }))
         }
@@ -83,7 +86,7 @@ fn power(action: PowerAction) -> &'static str {
 mod tests {
     use std::{path::PathBuf, sync::Arc};
 
-    use daemon_actions::{Boundaries, SystemRunner};
+    use daemon_actions::{Boundaries, Sandbox, SystemRunner};
     use daemon_brain::commands::recognize;
     use daemon_domain::action::{Risk, Tool};
 
@@ -94,7 +97,11 @@ mod tests {
     fn tools_understand_the_commands() {
         let tools = crate::engines::tools(
             &Boundaries::new(&[], &[], &PathBuf::from("/nonexistent")),
-            &Arc::new(SystemRunner),
+            &Sandbox {
+                runner: Arc::new(SystemRunner),
+                home: PathBuf::from("/nonexistent"),
+                protected: Vec::new(),
+            },
         );
         for (spoken, needs_confirmation) in [
             ("que horas são", false),
@@ -120,6 +127,8 @@ mod tests {
             ("reinicia o computador", true),
             ("desliga o computador", true),
             ("procura o contrato", false),
+            ("instala o vlc", true),
+            ("desinstala o vlc", true),
         ] {
             let (name, args) = request(recognize(spoken).unwrap());
             let tool: &dyn Tool = tools

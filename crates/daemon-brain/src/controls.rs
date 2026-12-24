@@ -18,6 +18,8 @@ pub enum Control {
         spoken: String,
     },
     StopListening,
+    /// Be quiet and give up what was being said.
+    Stop,
     /// Keep something for good, in the user's words.
     Remember {
         what: String,
@@ -58,6 +60,14 @@ pub fn recognize(request: &str) -> Option<Control> {
 
     if STOP_LISTENING.is_match(&fold(request)) {
         return Some(Control::StopListening);
+    }
+    static STOP: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:ja |ok |ta bom |esta bom |ta |esta |por favor |pode )*(?:para|pare|parar|chega|basta|silencio|quieto|stop|deixa|deixa pra la|deixa para la|ta bom|esta bom|fica quieto|fique quieto|cala a boca|cale a boca)(?: de (?:falar|ler)| com isso| ai| agora| por favor| ja)*)$",
+        )
+    });
+    if STOP.is_match(&fold(request)) {
+        return Some(Control::Stop);
     }
     if let Some(control) = memory(request) {
         return Some(control);
@@ -191,6 +201,31 @@ fn capitalize(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn being_told_to_be_quiet() {
+        for request in [
+            "para",
+            "Pare!",
+            "pode parar",
+            "chega",
+            "para de falar",
+            "já chega",
+            "silêncio.",
+            "tá bom, para",
+            "stop",
+        ] {
+            assert_eq!(recognize(request), Some(Control::Stop), "{request}");
+        }
+        for request in [
+            "para a música",
+            "para onde vai o rio",
+            "deixa o volume em 30",
+        ] {
+            assert_eq!(recognize(request), None, "{request}");
+        }
+        assert_eq!(recognize("para de ouvir"), Some(Control::StopListening));
+    }
 
     #[test]
     fn renames_are_recognized() {

@@ -24,7 +24,10 @@ use serde_json::{Value, json};
 
 pub use self::boundaries::Boundaries;
 use self::search::{Kind, Match, asks_for_newest, search};
-use crate::{Runner, applications::start_detached, invalid, parse, texts, unverified, verified};
+use crate::{
+    Runner, Sandbox, applications::start_detached, blocked, command::interpreter, invalid, parse,
+    texts, unverified, verified,
+};
 
 /// Opening one of these may run a program instead of showing a document.
 const RUNNABLE: &[&str] = &[
@@ -588,6 +591,94 @@ impl Tool for RenameFile {
         let change: Relocation = parse(&action.into_args_for(Self::NAME)?)?;
         change.execute(&self.boundaries)?;
         Ok(verified(format!("O novo nome é {}.", name(&change.to))))
+    }
+}
+
+/// Runs a script of the user, or starts a program that is not installed.
+#[derive(Debug, Clone)]
+pub struct RunFile {
+    pub boundaries: Boundaries,
+    pub sandbox: Sandbox,
+}
+
+impl RunFile {
+    pub const NAME: &str = "run_file";
+
+    /// What is known to be harmful is not executed, even within a script.
+    fn refusal(&self, path: &Path) -> Option<String> {
+        if interpreter(path).is_none() && !may_run(path) {
+            return Some(format!("{} não é um programa", spoken(path)));
+        }
+        let shell = interpreter(path).is_some_and(|name| blocked::SHELLS.contains(&name));
+        let text = shell.then(|| fs::read_to_string(path).unwrap_or_default())?;
+        blocked::script(&self.sandbox.home, &text)
+            .map(|reason| format!("li {} e {reason}", spoken(path)))
+    }
+}
+
+#[async_trait]
+impl Tool for RunFile {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: Self::NAME.to_owned(),
+            description: "Runs a script or program that is one of the files of the user".to_owned(),
+            parameters: texts(&[("query", "Name of the file")]),
+        }
+    }
+
+    async fn resolve(&self, args: Value) -> Result<Value, ToolError> {
+        let Query { query, .. } = parse(&args)?;
+        // What it is, and not how it is called.
+        let name = ["script ", "programa ", "arquivo "]
+            .iter()
+            .find_map(|kind| query.trim().strip_prefix(kind))
+            .unwrap_or(&query);
+        Ok(json!(only(&self.boundaries, name).await?))
+    }
+
+    fn assess(&self, args: &Value) -> Risk {
+        match parse::<Item>(args) {
+            Ok(item) => match self.refusal(&item.path) {
+                Some(reason) => Risk::Forbidden { reason },
+                None => Risk::Confirm {
+                    reason: "um programa pode mudar qualquer coisa".to_owned(),
+                },
+            },
+            Err(_) => invalid(),
+        }
+    }
+
+    fn describe(&self, args: &Value) -> String {
+        parse::<Item>(args).map_or_else(
+            |_| String::new(),
+            |item| {
+                format!("Vou executar {}", located(&item.path, &self.boundaries))
+                    + " como um programa."
+            },
+        )
+    }
+
+    fn time_limit(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(120)
+    }
+
+    async fn execute(
+        &self,
+        action: ApprovedAction,
+        _: ToolContext,
+    ) -> Result<ToolOutcome, ToolError> {
+        let item: Item = parse(&action.into_args_for(Self::NAME)?)?;
+        item.check(&self.boundaries)?;
+        let path = item.path.display().to_string();
+        if let Some(program) = interpreter(&item.path) {
+            let data = self.sandbox.run(program, &[path]).await?;
+            return Ok(ToolOutcome::Verified { data });
+        }
+        start_detached(self.sandbox.runner.as_ref(), "file", None, &[path]).await?;
+        Ok(unverified(
+            format!("Pedi para iniciar {}.", spoken(&item.path)),
+            "the program runs on its own",
+        ))
     }
 }
 

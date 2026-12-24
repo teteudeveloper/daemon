@@ -31,6 +31,12 @@ fn check_value(property: &Value, value: &Value) -> Result<(), String> {
         "string" => value.is_string(),
         "integer" => value.is_i64() || value.is_u64(),
         "boolean" => value.is_boolean(),
+        "array" => {
+            let items = value.as_array().ok_or("must be a list")?;
+            return items
+                .iter()
+                .try_for_each(|item| check_value(&property["items"], item));
+        }
         _ => false,
     };
     if !fits {
@@ -70,6 +76,7 @@ mod tests {
             "properties": {
                 "action": { "type": "string", "enum": ["get", "set"] },
                 "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+                "names": { "type": "array", "items": { "type": "string" } },
             },
             "required": ["action"],
             "additionalProperties": false,
@@ -77,6 +84,7 @@ mod tests {
         for good in [
             json!({ "action": "get" }),
             json!({ "action": "set", "percent": 30 }),
+            json!({ "action": "get", "names": ["a", "b"] }),
         ] {
             assert_eq!(check(&schema, &good), Ok(()));
         }
@@ -85,6 +93,8 @@ mod tests {
             json!({}),
             json!({ "action": "explode" }),
             json!({ "action": 3 }),
+            json!({ "action": "get", "names": "a" }),
+            json!({ "action": "get", "names": [1] }),
             json!({ "action": "set", "percent": "30" }),
             json!({ "action": "set", "percent": 101 }),
             json!({ "action": "get", "confirmed": true }),

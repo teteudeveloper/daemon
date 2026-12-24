@@ -4,8 +4,11 @@
 
 mod applications;
 mod audit;
+mod blocked;
+mod command;
 mod files;
 mod media;
+mod packages;
 mod power;
 mod runner;
 mod running;
@@ -14,10 +17,12 @@ mod volume;
 
 pub use applications::{CloseApplication, ForceClose, OpenApplication};
 pub use audit::{AuditEntry, AuditError, AuditLog, Stage};
-pub use files::{Boundaries, FindFile, MoveFile, OpenFile, RenameFile, TrashFile};
+pub use command::{RunCommand, RunShell, Sandbox};
+pub use files::{Boundaries, FindFile, MoveFile, OpenFile, RenameFile, RunFile, TrashFile};
 pub use media::Media;
+pub use packages::{InstallPackage, RemovePackage};
 pub use power::Power;
-pub use runner::{Runner, SystemRunner};
+pub use runner::{Captured, Runner, SystemRunner};
 pub use system::{SystemInfo, today};
 pub use volume::Volume;
 

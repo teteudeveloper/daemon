@@ -60,7 +60,9 @@ impl TextToSpeech for FakeTts {
     }
 }
 
-struct FakeOutput;
+/// Notes when it was silenced and when its volume changed.
+#[derive(Default)]
+struct FakeOutput(Mutex<Vec<&'static str>>);
 
 #[async_trait]
 impl AudioOutput for FakeOutput {
@@ -73,7 +75,14 @@ impl AudioOutput for FakeOutput {
         Ok(())
     }
 
-    fn stop(&self) {}
+    fn stop(&self) {
+        self.0.lock().unwrap().push("stop");
+    }
+
+    fn duck(&self, quiet: bool) {
+        let entry = if quiet { "low" } else { "normal" };
+        self.0.lock().unwrap().push(entry);
+    }
 }
 
 #[derive(Default)]
@@ -209,6 +218,7 @@ struct Room {
     memory: Arc<SqliteMemory>,
     tts: Arc<FakeTts>,
     input: Arc<FakeInput>,
+    output: Arc<FakeOutput>,
     events: mpsc::Sender<SpeechEvent>,
     controls: mpsc::Sender<ControlRequest>,
     config_file: PathBuf,
@@ -223,6 +233,7 @@ impl Room {
             std::env::temp_dir().join(format!("daemon-room-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         let config_file = directory.join("daemon.toml");
+        let output = Arc::new(FakeOutput::default());
         let (stt, tts, input) = (
             Arc::new(FakeStt::default()),
             Arc::new(FakeTts::default()),
@@ -231,11 +242,12 @@ impl Room {
         let voice = Voice {
             normalizer: Normalizer::default(),
             tts: tts.clone(),
-            output: Arc::new(FakeOutput),
+            output: output.clone(),
             voices: HashMap::from([
                 (Language::Portuguese, VoiceId("pm_alex".to_owned())),
                 (Language::English, VoiceId("am_michael".to_owned())),
             ]),
+            said: Mutex::default(),
         };
         let config = Config::parse("").unwrap();
         let model = Arc::new(FakeModel::default());
@@ -247,10 +259,12 @@ impl Room {
                 done: Arc::clone(&done),
             }) as Arc<dyn Tool>
         });
+        let (events, event_queue) = mpsc::channel(32);
         let mut orchestrator = Orchestrator::new(Parts {
             voice,
             stt: stt.clone(),
             input: input.clone(),
+            events: event_queue,
             model: model.clone(),
             memory: memory.clone(),
             tools: tools.into(),
@@ -260,10 +274,9 @@ impl Room {
             dictionary: directory.join("pronunciation.toml"),
         })
         .unwrap();
-        let (events, mut event_queue) = mpsc::channel(32);
         let (controls, mut control_queue) = mpsc::channel(4);
         let service = tokio::spawn(async move {
-            let _ = orchestrator.run(&mut event_queue, &mut control_queue).await;
+            let _ = orchestrator.run(&mut control_queue).await;
         });
         Self {
             stt,
@@ -271,6 +284,7 @@ impl Room {
             memory,
             tts,
             input,
+            output,
             events,
             controls,
             config_file,
@@ -386,7 +400,12 @@ async fn the_name_and_the_request_come_together() {
         Some(&ChatMessage::User("conta uma piada".to_owned()))
     );
     let modes = room.input.modes.lock().unwrap();
-    assert_eq!(*modes, [InputMode::Paused, InputMode::Listening]);
+    let expected = [
+        InputMode::Overhearing,
+        InputMode::Paused,
+        InputMode::Listening,
+    ];
+    assert_eq!(*modes, expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -857,4 +876,86 @@ async fn the_answer_comes_in_the_language_of_the_question() {
     assert!(asked.contains("Fale inglês"), "{asked}");
 
     assert_eq!(room.say("Daemon, conta uma piada").await, ["Entendi."]);
+}
+
+impl Room {
+    /// Asks for something long, and returns while it is being spoken.
+    async fn long_answer(&self) {
+        self.model.says(&format!(
+            "Segunda frase. Terceira frase. {}Última frase.",
+            "E mais uma. ".repeat(6)
+        ));
+        let speech = self.begin("Daemon, conta uma história").await;
+        self.finish(speech).await;
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        self.output.0.lock().unwrap().clear();
+    }
+
+    fn played(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.output.0.lock().unwrap())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_name_and_stop_silence_the_answer_at_once() {
+    let room = Room::new("interrupt");
+    room.long_answer().await;
+    let (id, clip) = room.begin("Daemon, para").await;
+    room.send(SpeechEvent::Paused {
+        id,
+        clip: clip.clone(),
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // The volume went down with the first sound, before the words were known.
+    assert!(room.played().starts_with(&["low", "normal", "stop"]));
+    let before = room.tts.said.lock().unwrap().len();
+    room.finish((id, clip)).await;
+    room.wait(20).await;
+    assert!(before < 9, "{before}");
+    assert!(room.tts.said.lock().unwrap().is_empty());
+
+    // Nothing is left behind.
+    assert_eq!(room.say("Daemon, conta uma piada").await, ["Entendi."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interruption_can_bring_another_request() {
+    let room = Room::new("interrupt-request");
+    room.long_answer().await;
+    let said = room.say("Daemon, volume 30").await;
+    assert!(
+        said.contains(&"Feito, senhor Carlos.".to_owned()),
+        "{said:?}"
+    );
+    assert_eq!(room.done(), [r#"volume {"action":"set","percent":30}"#]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_own_voice_and_other_people_do_not_interrupt() {
+    let room = Room::new("own-voice");
+    room.long_answer().await;
+    for heard in [
+        "e a previsão do tempo",
+        "Daemon segunda frase terceira frase",
+    ] {
+        let speech = room.begin(heard).await;
+        room.finish(speech).await;
+    }
+    let said = room.wait(20).await;
+    assert_eq!(said.last().unwrap(), "Última frase.");
+    let played = room.played();
+    assert!(!played.contains(&"stop"), "{played:?}");
+    assert_eq!(played.last(), Some(&"normal"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_question_confirms_nothing() {
+    let room = Room::new("interrupt-question");
+    let speech = room.begin("Daemon, desliga o computador").await;
+    room.finish(speech).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    room.say("Daemon, confirmo").await;
+    room.say("confirmo").await;
+    assert!(room.done().is_empty());
 }

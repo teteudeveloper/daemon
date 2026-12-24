@@ -17,14 +17,43 @@ pub enum Command {
     Volume(VolumeChange),
     Media(MediaAction),
     Power(PowerAction),
-    OpenApplication { name: String },
-    CloseApplication { name: String },
-    ForceClose { name: String },
-    OpenFile { query: String, folder: bool },
-    FindFile { query: String },
-    TrashFile { query: String },
-    MoveFile { query: String, folder: String },
-    RenameFile { query: String, name: String },
+    OpenApplication {
+        name: String,
+    },
+    CloseApplication {
+        name: String,
+    },
+    ForceClose {
+        name: String,
+    },
+    OpenFile {
+        query: String,
+        folder: bool,
+    },
+    FindFile {
+        query: String,
+    },
+    TrashFile {
+        query: String,
+    },
+    /// A script or program among the files of the user.
+    RunFile {
+        query: String,
+    },
+    InstallPackage {
+        name: String,
+    },
+    RemovePackage {
+        name: String,
+    },
+    MoveFile {
+        query: String,
+        folder: String,
+    },
+    RenameFile {
+        query: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +116,7 @@ pub fn recognize(request: &str) -> Option<Command> {
         .or_else(|| volume(text).map(Command::Volume))
         .or_else(|| media(text).map(Command::Media))
         .or_else(|| power(text).map(Command::Power))
+        .or_else(|| program(text))
         .or_else(|| file(text))
         .or_else(|| application(text))
 }
@@ -111,7 +141,7 @@ fn without_courtesy(text: &str) -> &str {
 fn has_second_request(text: &str) -> bool {
     rule!(
         SECOND,
-        r" (?:e|depois) (?:depois |entao )?(?:abre|abra|abrir|acha|ache|apaga|apague|aumenta|aumente|abaixa|abaixe|bloqueia|busca|coloca|coloque|desliga|desligue|diminui|encontra|encerra|exclui|fecha|feche|joga|manda|me diz|me fala|move|mova|pausa|pause|procura|reinicia|reinicie|renomeia|suspende|toca|toque)\b"
+        r" (?:e|depois) (?:depois |entao )?(?:abre|abra|abrir|acha|ache|apaga|apague|aumenta|aumente|abaixa|abaixe|bloqueia|busca|coloca|coloque|desliga|desligue|diminui|encontra|encerra|exclui|fecha|feche|joga|manda|me diz|me fala|move|mova|pausa|pause|procura|reinicia|reinicie|renomeia|suspende|toca|toque|instala|instale|desinstala|executa|execute|roda|rode)\b"
     );
     SECOND.is_match(text)
 }
@@ -404,6 +434,31 @@ fn rename(request: &str) -> Option<Command> {
     })
 }
 
+fn program(text: &str) -> Option<Command> {
+    rule!(
+        RUN,
+        r"^(?:executa|execute|executar|roda|rode|rodar) (?:o |a |meu |minha )?(?P<q>(?:script|arquivo|programa) .+)$"
+    );
+    rule!(
+        INSTALL,
+        r"^(?:instala|instale|instalar) (?:o |a )?(?:(?:programa|aplicativo|pacote|app) )?(?P<q>.+)$"
+    );
+    rule!(
+        REMOVE,
+        r"^(?:(?:desinstala|desinstale|desinstalar) (?:o |a )?(?:(?:programa|aplicativo|pacote|app) )?|(?:remove|remova|remover) (?:o )?(?:programa|aplicativo|pacote|app) )(?P<q>.+)$"
+    );
+    let found = |rule: &Regex| rule.captures(text).map(|found| found["q"].to_owned());
+    // Longer than this, it is an explanation and not a name.
+    let name = |rule| found(rule).filter(|name| name.split(' ').count() <= 4);
+    if let Some(query) = found(&RUN) {
+        return Some(Command::RunFile { query });
+    }
+    if let Some(name) = name(&INSTALL) {
+        return Some(Command::InstallPackage { name });
+    }
+    name(&REMOVE).map(|name| Command::RemovePackage { name })
+}
+
 fn application(text: &str) -> Option<Command> {
     rule!(
         FORCE,
@@ -459,6 +514,31 @@ mod tests {
         ] {
             assert_eq!(recognize(request), Some(Command::Tell(topic)), "{request}");
         }
+    }
+
+    #[test]
+    fn programs() {
+        let run = |query: &str| Command::RunFile {
+            query: query.to_owned(),
+        };
+        let install = |name: &str| Command::InstallPackage {
+            name: name.to_owned(),
+        };
+        let remove = |name: &str| Command::RemovePackage {
+            name: name.to_owned(),
+        };
+        check(&[
+            ("executa o script backup", run("script backup")),
+            ("instala o VLC, por favor", install("vlc")),
+            ("instala o programa OBS Studio", install("obs studio")),
+            ("desinstala o VLC", remove("vlc")),
+            ("remove o aplicativo gimp", remove("gimp")),
+        ]);
+        assert_eq!(recognize("roda o comando df"), None);
+        assert_eq!(
+            recognize("instala tudo o que eu preciso para programar"),
+            None
+        );
     }
 
     #[test]

@@ -87,6 +87,16 @@ pub trait Tool: Send + Sync {
     fn describe(&self, args: &Value) -> String;
 
     /// Requires proof of approval, which only the `approval` module can issue.
+    /// Longer than any wait of the tool to see its own effect.
+    fn time_limit(&self) -> Duration {
+        Duration::from_secs(15)
+    }
+
+    /// Whether giving up halfway leaves nothing half done.
+    fn can_interrupt(&self, _args: &Value) -> bool {
+        false
+    }
+
     async fn execute(
         &self,
         action: ApprovedAction,

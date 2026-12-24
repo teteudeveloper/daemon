@@ -256,3 +256,31 @@ fn the_most_recent_one_can_be_asked_for() {
         "contrato assinado.pdf"
     );
 }
+
+#[tokio::test]
+async fn scripts_are_read_before_and_run_with_limits() {
+    let home = Home::new("script");
+    fs::write(home.file("limpeza.sh", 1), "echo oi\nrm -rf ~\n").unwrap();
+    fs::write(home.file("saudacao.sh", 1), "echo oi\n").unwrap();
+    home.file("nota.txt", 1);
+    let runner = Arc::new(FakeRunner::new(|_| Ok("oi\n".to_owned())));
+    let tool = RunFile {
+        boundaries: home.boundaries(),
+        sandbox: Sandbox {
+            runner: runner.clone(),
+            home: home.0.clone(),
+            protected: Vec::new(),
+        },
+    };
+    for name in ["limpeza", "nota"] {
+        let args = tool.resolve(json!({ "query": name })).await.unwrap();
+        assert!(
+            matches!(tool.assess(&args), Risk::Forbidden { .. }),
+            "{name}"
+        );
+    }
+    let outcome = run(&tool, json!({ "query": "script saudacao" })).await;
+    assert_eq!(summary(&outcome.unwrap()), "O comando terminou sem erros.");
+    let calls = runner.calls.lock().unwrap();
+    assert!(calls[0].contains("NoNewPrivileges") && calls[0].contains("-- sh /"));
+}

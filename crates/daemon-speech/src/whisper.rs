@@ -166,6 +166,15 @@ impl Models {
                     language_confidence: 1.0,
                 }
             }
+            SttPass::CarefulWake => {
+                let language = hint.default_language.clone();
+                let text = run(&mut self.main, &samples, &language, hint, self.threads, 0)?;
+                Transcript {
+                    text,
+                    language,
+                    language_confidence: 1.0,
+                }
+            }
             SttPass::Full => {
                 let speech = audio.duration().saturating_sub(PADDING);
                 let (language, confidence) = if is_short(speech) {
@@ -295,7 +304,7 @@ fn run(
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
-    if hint.pass == SttPass::Wake {
+    if hint.pass != SttPass::Full {
         // Retrying with more randomness costs time and invents words.
         params.set_temperature_inc(0.0);
         // Other languages may put it in a loop.

@@ -1,3 +1,4 @@
+mod interruption;
 mod memories;
 
 use std::{
@@ -38,6 +39,7 @@ use serde_json::{Value, json};
 use tokio::{sync::mpsc, task::JoinHandle};
 use tracing::{debug, error, info, warn};
 
+use self::interruption::{Ears, Interruption};
 use crate::{
     commands::request as tool_request,
     control::{ControlCommand, ControlRequest},
@@ -55,8 +57,8 @@ const SECOND_LOOK_TOLERANCE: f64 = 0.1;
 /// Requests accepted in a row without the name. Without a limit, a television
 /// could keep a conversation going by itself.
 const MAX_UNNAMED: u32 = 3;
-/// Longer than any tool waits to see its own effect.
-const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
+/// To find out what a request would do.
+const PREPARATION: Duration = Duration::from_secs(15);
 /// Sentences written ahead of the one being synthesized.
 const SENTENCES: usize = 16;
 /// For each time the model is consulted, including loading it.
@@ -70,6 +72,8 @@ pub struct Parts {
     pub voice: Voice,
     pub stt: Arc<dyn SpeechToText>,
     pub input: Arc<dyn AudioInput>,
+    /// What the input hears.
+    pub events: mpsc::Receiver<SpeechEvent>,
     pub model: Arc<dyn LanguageModel>,
     pub memory: Arc<dyn MemoryStore>,
     pub tools: Vec<Arc<dyn Tool>>,
@@ -85,6 +89,7 @@ pub struct Orchestrator {
     voice: Voice,
     stt: Arc<dyn SpeechToText>,
     input: Arc<dyn AudioInput>,
+    events: mpsc::Receiver<SpeechEvent>,
     agent: Arc<Agent>,
     history: History,
     memory: Arc<dyn MemoryStore>,
@@ -122,6 +127,8 @@ struct Heard {
     at: Instant,
     /// Addressed to the assistant, by name or as a continuation.
     accepted: bool,
+    /// The assistant was speaking or busy.
+    interrupts: bool,
     /// The name was already looked for at the last pause, and was not there.
     rejected: bool,
     /// The transcription started at the last pause, in case it was the end.
@@ -159,6 +166,14 @@ struct Report {
     result: Result<Value, String>,
 }
 
+/// How an attempt to speak ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    Heard,
+    Failed,
+    Interrupted,
+}
+
 /// Follows the runtime's clock, which tests can control.
 fn now() -> Instant {
     tokio::time::Instant::now().into_std()
@@ -170,6 +185,7 @@ impl Orchestrator {
             voice,
             stt,
             input,
+            events,
             model,
             memory,
             mut tools,
@@ -191,6 +207,7 @@ impl Orchestrator {
             voice,
             stt,
             input,
+            events,
             tools: tools
                 .into_iter()
                 .map(|tool| (tool.spec().name, tool))
@@ -221,11 +238,7 @@ impl Orchestrator {
     }
 
     /// Runs until one of the sources ends.
-    pub async fn run(
-        &mut self,
-        events: &mut mpsc::Receiver<SpeechEvent>,
-        controls: &mut mpsc::Receiver<ControlRequest>,
-    ) -> Result<()> {
+    pub async fn run(&mut self, controls: &mut mpsc::Receiver<ControlRequest>) -> Result<()> {
         self.prepare_model();
         loop {
             // An answer that began in time is waited for, even past the deadline.
@@ -240,7 +253,7 @@ impl Orchestrator {
                     }
                     None => bail!("o canal de controle foi encerrado"),
                 },
-                event = events.recv() => match event {
+                event = self.events.recv() => match event {
                     Some(event) => self.on_speech(event).await,
                     None => bail!("a escuta foi encerrada"),
                 },
@@ -336,6 +349,7 @@ impl Orchestrator {
                     id,
                     at,
                     accepted: false,
+                    interrupts: false,
                     rejected: false,
                     draft: None,
                 });
@@ -355,7 +369,11 @@ impl Orchestrator {
                 let heard = self.heard.take_if(|heard| heard.id == id);
                 if let Some(mut heard) = heard.filter(|heard| heard.accepted) {
                     let draft = heard.draft.take().filter(|_| settled);
-                    self.on_utterance(heard.at, clip, draft).await;
+                    if heard.interrupts {
+                        self.on_interruption(clip, draft).await;
+                    } else {
+                        self.on_utterance(heard.at, clip, draft).await;
+                    }
                 }
             }
             SpeechEvent::Dropped { id } => {
@@ -443,36 +461,11 @@ impl Orchestrator {
     }
 
     async fn on_utterance(&mut self, at: Instant, clip: AudioClip, draft: Option<Draft>) {
-        let started = now();
         let previous = self.state;
         if !matches!(previous, AssistantState::AwaitingConfirmation { .. }) {
             self.enter(AssistantState::Transcribing);
         }
-        let transcript = match draft {
-            Some(mut draft) => (&mut draft.0)
-                .await
-                .unwrap_or_else(|error| Err(SttError::Failed(error.to_string()))),
-            None => self.stt.transcribe(clip, self.hint(SttPass::Full)).await,
-        };
-        info!(waited = ?(now() - started), "request transcribed");
-        let text = match transcript {
-            Ok(transcript) => {
-                // Languages without a voice are answered in Portuguese.
-                self.language = if self.voice.speaks(&transcript.language) {
-                    transcript.language
-                } else {
-                    Language::Portuguese
-                };
-                transcript.text
-            }
-            Err(error) => {
-                error!(%error, "transcription failed");
-                String::new()
-            }
-        };
-        let named = second_look(&self.config, &self.matcher).find(&text);
-        let was_named = named.is_some();
-        let request = named.map_or(text, |found| found.request);
+        let (request, was_named) = self.understand(clip, draft).await;
 
         match previous {
             AssistantState::AwaitingConfirmation { .. } => {
@@ -501,6 +494,50 @@ impl Orchestrator {
         }
     }
 
+    /// What was said to stop the assistant from speaking. The name was already
+    /// heard, but both voices overlapped, so the words may not be reliable.
+    async fn on_interruption(&mut self, clip: AudioClip, draft: Option<Draft>) {
+        self.enter(AssistantState::Transcribing);
+        self.unnamed_requests = 0;
+        let (request, was_named) = self.understand(clip, draft).await;
+        if was_named || controls::recognize(&request) == Some(Control::Stop) {
+            self.on_request(&request).await;
+        } else {
+            // It already did the most important, which was to be quiet.
+            self.on_request("").await;
+        }
+    }
+
+    /// The request, without the name, and whether the name was said.
+    async fn understand(&mut self, clip: AudioClip, draft: Option<Draft>) -> (String, bool) {
+        let started = now();
+        let transcript = match draft {
+            Some(mut draft) => (&mut draft.0)
+                .await
+                .unwrap_or_else(|error| Err(SttError::Failed(error.to_string()))),
+            None => self.stt.transcribe(clip, self.hint(SttPass::Full)).await,
+        };
+        info!(waited = ?(now() - started), "request transcribed");
+        let text = match transcript {
+            Ok(transcript) => {
+                // Languages without a voice are answered in Portuguese.
+                self.language = if self.voice.speaks(&transcript.language) {
+                    transcript.language
+                } else {
+                    Language::Portuguese
+                };
+                transcript.text
+            }
+            Err(error) => {
+                error!(%error, "transcription failed");
+                String::new()
+            }
+        };
+        let named = second_look(&self.config, &self.matcher).find(&text);
+        let was_named = named.is_some();
+        (named.map_or(text, |found| found.request), was_named)
+    }
+
     async fn on_request(&mut self, request: &str) {
         self.enter(AssistantState::Thinking);
         let user = self.config.assistant.address_user_as.clone();
@@ -524,6 +561,7 @@ impl Orchestrator {
                 .await;
                 self.mute();
             }
+            Some(Control::Stop) => self.follow_up(),
             Some(Control::Remember { what }) => self.remember(what).await,
             Some(Control::ForgetLast) => self.forget_last().await,
             Some(Control::ForgetAbout { what }) => self.forget_about(&what).await,
@@ -571,13 +609,14 @@ impl Orchestrator {
             note(&mut turn, tool, report.result);
             self.history.add(turn.close(&report.said), now());
         }
-        self.respond(&report.said).await;
+        if !self.is_interrupted() {
+            self.respond(&report.said).await;
+        }
     }
 
     /// Alternates between the model and the tools until there is an answer.
     async fn converse(&mut self, mut turn: Turn) {
-        // Nobody is listening to requests meanwhile.
-        self.input.set_mode(InputMode::Paused);
+        self.input.set_mode(InputMode::Overhearing);
         // Said if the model fails after something was already done.
         let mut done = String::new();
         let trouble = loop {
@@ -589,6 +628,10 @@ impl Orchestrator {
                             done = report.said;
                         }
                         note(&mut turn, &tool, report.result);
+                        if self.is_interrupted() {
+                            self.history.add(turn.close("Interrompido."), now());
+                            return;
+                        }
                     }
                     Attempt::NeedsConfirmation(pending) => {
                         self.ask(pending, Request::Model(turn)).await;
@@ -596,14 +639,23 @@ impl Orchestrator {
                     }
                 },
                 Step::Think => match self.think(&mut turn).await {
-                    Ok(Progress::Answered) => {
+                    Ok(None) => {
+                        let said = self.voice.saying();
+                        let said = match said.trim() {
+                            "" => "Interrompido.",
+                            said => said,
+                        };
+                        self.history.add(turn.close(said), now());
+                        return;
+                    }
+                    Ok(Some(Progress::Answered)) => {
                         self.history.add(turn.into_messages(), now());
                         self.listen_again().await;
                         self.follow_up();
                         return;
                     }
-                    Ok(Progress::Continue) => {}
-                    Ok(Progress::Unfounded) => break "Não consegui fazer isso",
+                    Ok(Some(Progress::Continue)) => {}
+                    Ok(Some(Progress::Unfounded)) => break "Não consegui fazer isso",
                     Err(error) => {
                         error!(%error, "the model failed");
                         break match error {
@@ -639,14 +691,23 @@ impl Orchestrator {
     }
 
     /// Consults the model, speaking its answer while it is still being written.
-    async fn think(&mut self, turn: &mut Turn) -> Result<Progress, ModelError> {
+    /// Returns nothing if it was interrupted.
+    async fn think(&mut self, turn: &mut Turn) -> Result<Option<Progress>, ModelError> {
         let started = now();
         let system = self.instructions();
         let mut history = self.history.messages();
         history.extend(self.context(turn.request()).await.map(ChatMessage::System));
         let (speak, mut sentences) = mpsc::channel::<String>(SENTENCES);
         let (relay, texts) = mpsc::channel(1);
+        let looks = self.looks();
         let (agent, voice, language) = (&self.agent, &self.voice, &self.language);
+        let ears = Ears {
+            events: &mut self.events,
+            stt: self.stt.as_ref(),
+            input: self.input.as_ref(),
+            voice,
+            looks,
+        };
         let state = &mut self.state;
         let title = fold(&self.config.assistant.address_user_as);
         let relay = async move {
@@ -665,14 +726,25 @@ impl Orchestrator {
             }
         };
         let think = tokio::time::timeout(MODEL_TIMEOUT, agent.think(system, history, turn, speak));
-        let (progress, (), spoken) = tokio::join!(think, relay, voice.say_all(texts, language));
+        let work = async { tokio::join!(think, relay, voice.say_all(texts, language)) };
+        let outcome = tokio::select! {
+            outcome = work => Ok(outcome),
+            interruption = ears.interruption() => Err(interruption),
+        };
+        let (progress, (), spoken) = match outcome {
+            Ok(outcome) => outcome,
+            Err(interruption) => {
+                self.interrupt(interruption);
+                return Ok(None);
+            }
+        };
         if let Err(error) = spoken {
             error!(error = format!("{error:#}"), "could not speak");
         }
         let progress = progress
             .unwrap_or_else(|_| Err(ModelError::Unavailable("tempo esgotado".to_owned())))?;
         self.model_used = Some(now());
-        Ok(progress)
+        Ok(Some(progress))
     }
 
     fn instructions(&self) -> String {
@@ -713,7 +785,7 @@ impl Orchestrator {
             return Attempt::Done(self.failure());
         };
         let asked = args.clone();
-        let decision = tokio::time::timeout(TOOL_TIMEOUT, propose(tool.as_ref(), args))
+        let decision = tokio::time::timeout(PREPARATION, propose(tool.as_ref(), args))
             .await
             .unwrap_or(Err(ToolError::TimedOut));
         Attempt::Done(match decision {
@@ -729,7 +801,13 @@ impl Orchestrator {
                     stage: Stage::Forbidden,
                     detail: Some(&reason),
                 });
-                self.refusal(&reason)
+                let mut report = self.refusal(&reason);
+                // Or the model asks whether the user is sure, for nothing.
+                report.result = Err(format!(
+                    "{reason}. Isto é proibido, e nenhuma confirmação muda isso: diga que não vai \
+                     fazer, sem perguntar se ele tem certeza"
+                ));
+                report
             }
             // Nothing was done, because there was nothing to act on.
             Err(ToolError::Refused(reason)) => self.refusal(&reason),
@@ -781,10 +859,21 @@ impl Orchestrator {
     async fn ask(&mut self, pending: PendingAction, request: Request) {
         let user = &self.config.assistant.address_user_as;
         let question = format!("{} Confirma, {user}?", pending.description());
-        // Without hearing the question, nobody can answer it.
-        if !self.say(&question).await {
-            self.enter(AssistantState::Idle);
-            return;
+        // Without hearing the whole question, nobody can answer it.
+        match self.say(&question).await {
+            Said::Heard => {}
+            Said::Failed => {
+                self.enter(AssistantState::Idle);
+                return;
+            }
+            Said::Interrupted => {
+                let (Request::Model(mut turn) | Request::Direct(mut turn)) = request;
+                if self.agent.offers(pending.tool()) {
+                    turn.failed(pending.tool(), "the user interrupted the question");
+                    self.history.add(turn.close("Cancelado."), now());
+                }
+                return;
+            }
         }
         self.asked_again = false;
         self.turn = Some(request);
@@ -798,11 +887,16 @@ impl Orchestrator {
         let user = &self.config.assistant.address_user_as;
         let word = &self.config.security.confirmation_words[0];
         let text = format!("Não entendi, {user}. Diga {word} ou cancela.");
-        if self.say(&text).await {
-            self.await_reply(awaiting.question_repeated(now(), self.window()));
-        } else {
-            self.turn = None;
-            self.enter(AssistantState::Idle);
+        match self.say(&text).await {
+            Said::Heard => self.await_reply(awaiting.question_repeated(now(), self.window())),
+            Said::Failed => {
+                self.turn = None;
+                self.enter(AssistantState::Idle);
+            }
+            Said::Interrupted => {
+                self.record_answer(&awaiting, Stage::Cancelled);
+                self.forsake(&awaiting, "the user interrupted the question");
+            }
         }
     }
 
@@ -849,7 +943,9 @@ impl Orchestrator {
                 let report = self.execute(action, Stage::Confirmed).await;
                 match self.turn.take() {
                     // Without anything to say, the computer is being turned off.
-                    Some(Request::Model(mut turn)) if !report.said.is_empty() => {
+                    Some(Request::Model(mut turn))
+                        if !report.said.is_empty() && !self.is_interrupted() =>
+                    {
                         note(&mut turn, &tool, report.result);
                         self.converse(turn).await;
                     }
@@ -897,12 +993,36 @@ impl Orchestrator {
         }
 
         let context = ToolContext {
-            timeout: TOOL_TIMEOUT,
+            timeout: tool.time_limit(),
             working_directory: PathBuf::from("/"),
         };
-        let result = tokio::time::timeout(TOOL_TIMEOUT, tool.execute(action, context))
-            .await
-            .unwrap_or(Err(ToolError::TimedOut));
+        let work = tokio::time::timeout(tool.time_limit(), tool.execute(action, context));
+        // The others cannot be left half done, so nobody is listened to.
+        let result = if tool.can_interrupt(&args) {
+            self.input.set_mode(InputMode::Overhearing);
+            let looks = self.looks();
+            let outcome = tokio::select! {
+                result = work => Ok(result),
+                interruption = self.ears(looks).interruption() => Err(interruption),
+            };
+            match outcome {
+                Ok(result) => {
+                    self.input.set_mode(InputMode::Listening);
+                    result
+                }
+                Err(interruption) => {
+                    self.record(&entry(Stage::Cancelled, None));
+                    self.interrupt(interruption);
+                    return Report {
+                        said: "Interrompido.".to_owned(),
+                        result: Err("the user interrupted it".to_owned()),
+                    };
+                }
+            }
+        } else {
+            work.await
+        }
+        .unwrap_or(Err(ToolError::TimedOut));
         match result {
             Ok(ToolOutcome::Verified { data }) => {
                 info!(tool = name, "action completed");
@@ -973,10 +1093,9 @@ impl Orchestrator {
     /// Answers and stays available for a continuation.
     async fn respond(&mut self, text: &str) {
         // Some actions, such as suspending, leave nothing to be said.
-        if !text.is_empty() {
-            self.say(text).await;
+        if text.is_empty() || self.say(text).await != Said::Interrupted {
+            self.follow_up();
         }
-        self.follow_up();
     }
 
     /// Stays available for a while without needing the name.
@@ -992,21 +1111,82 @@ impl Orchestrator {
         });
     }
 
-    /// Speaks with the microphone paused. Returns whether it could be heard.
-    async fn say(&mut self, text: &str) -> bool {
+    /// Speaks until the end or until someone calls.
+    async fn say(&mut self, text: &str) -> Said {
         let previous = self.state;
         self.enter(AssistantState::Speaking);
-        self.input.set_mode(InputMode::Paused);
-        let result = self.voice.say(text).await;
-        if let Err(error) = &result {
-            error!(error = format!("{error:#}"), "could not speak");
-        }
+        self.input.set_mode(InputMode::Overhearing);
+        let looks = self.looks();
+        let ears = Ears {
+            events: &mut self.events,
+            stt: self.stt.as_ref(),
+            input: self.input.as_ref(),
+            voice: &self.voice,
+            looks,
+        };
+        let outcome = tokio::select! {
+            result = self.voice.say(text) => Ok(result),
+            interruption = ears.interruption() => Err(interruption),
+        };
+        let said = match outcome {
+            Ok(Ok(())) => Said::Heard,
+            Ok(Err(error)) => {
+                error!(error = format!("{error:#}"), "could not speak");
+                Said::Failed
+            }
+            Err(interruption) => {
+                self.interrupt(interruption);
+                return Said::Interrupted;
+            }
+        };
         self.listen_again().await;
         self.enter(previous);
-        result.is_ok()
+        said
     }
 
+    fn ears(&mut self, looks: [(SttHint, WakeMatcher); 2]) -> Ears<'_> {
+        Ears {
+            events: &mut self.events,
+            stt: self.stt.as_ref(),
+            input: self.input.as_ref(),
+            voice: &self.voice,
+            looks,
+        }
+    }
+
+    fn looks(&self) -> [(SttHint, WakeMatcher); 2] {
+        let careful = second_look(&self.config, &self.matcher);
+        [
+            (self.hint(SttPass::Wake), self.matcher.clone()),
+            (self.hint(SttPass::CarefulWake), careful),
+        ]
+    }
+
+    /// Goes quiet at once and pays attention to whoever called.
+    fn interrupt(&mut self, Interruption { id, at }: Interruption) {
+        self.voice.output.stop();
+        info!("interrupted");
+        self.input.set_mode(InputMode::Listening);
+        self.listening_since = at;
+        self.heard = Some(Heard {
+            id,
+            at,
+            accepted: true,
+            interrupts: true,
+            rejected: false,
+            draft: None,
+        });
+        self.enter(AssistantState::Listening);
+    }
+
+    /// Someone is still talking to the assistant, so it should not speak.
+    fn is_interrupted(&self) -> bool {
+        self.heard.as_ref().is_some_and(|heard| heard.interrupts)
+    }
+
+    /// What was captured until now may be the assistant itself.
     async fn listen_again(&mut self) {
+        self.input.set_mode(InputMode::Paused);
         tokio::time::sleep(ECHO_TAIL).await;
         self.input.set_mode(InputMode::Listening);
         self.heard = None;

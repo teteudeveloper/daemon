@@ -105,6 +105,10 @@ impl PendingAction {
         self.action.id
     }
 
+    pub fn tool(&self) -> &str {
+        self.action.tool()
+    }
+
     pub fn description(&self) -> &str {
         &self.description
     }
