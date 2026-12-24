@@ -123,11 +123,10 @@ fn build<T: SizedSample + FromSample<f32>>(
                     frame.fill(T::from_sample(queue.pop().unwrap_or(0.0)));
                 }
             },
-            move |error: cpal::Error| match error.kind() {
-                ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {
+            move |error: cpal::Error| {
+                if is_notice(&error) {
                     debug!(%error, "audio output notice");
-                }
-                _ => {
+                } else {
                     warn!(%error, "audio output lost");
                     on_error.broken.store(true, Ordering::Release);
                 }
@@ -135,6 +134,14 @@ fn build<T: SizedSample + FromSample<f32>>(
             None,
         )
         .map_err(no_output)
+}
+
+/// Some reports need no action: the stream keeps working.
+pub(crate) fn is_notice(error: &cpal::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied
+    )
 }
 
 fn no_output(error: impl std::fmt::Display) -> AudioError {
