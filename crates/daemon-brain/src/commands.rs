@@ -73,14 +73,14 @@ macro_rules! rule {
 
 /// Recognizes a command in what was said after the assistant's name.
 pub fn recognize(request: &str) -> Option<Command> {
-    // The new name must keep its accents and capitals.
-    if let Some(command) = rename(request) {
-        return Some(command);
-    }
     let folded = fold(request);
     let text = without_courtesy(&folded);
     if has_second_request(text) {
         return None;
+    }
+    // The new name must keep its accents and capitals.
+    if let Some(command) = rename(request) {
+        return Some(command);
     }
     tell(text)
         .map(Command::Tell)
@@ -596,6 +596,7 @@ mod tests {
             "reinicia",
             "como desligar o computador?",
             "abre o Chrome e aumenta o volume",
+            "renomeia o rascunho para notas e depois abre",
             "acha o PDF mais recente e abre",
             "apaga tudo",
             "apaga todas as memórias",

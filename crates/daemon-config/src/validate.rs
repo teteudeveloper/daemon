@@ -173,8 +173,8 @@ fn check_llm(config: &Config, problems: &mut Problems) {
 fn check_local_endpoint(endpoint: &str) -> Result<(), String> {
     let url =
         Url::parse(endpoint).map_err(|_| format!("\"{endpoint}\" não é um endereço válido"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err("deve começar com http:// ou https://".to_owned());
+    if url.scheme() != "http" {
+        return Err("deve começar com http://".to_owned());
     }
     let local = match url.host() {
         Some(Host::Domain(domain)) => domain == "localhost",

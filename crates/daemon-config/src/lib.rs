@@ -114,7 +114,7 @@ mod tests {
     fn defaults_are_valid() {
         let config = Config::parse("").unwrap();
         assert_eq!(config.assistant.name, "Daemon");
-        assert_eq!(config.llm.model, "qwen3:4b");
+        assert_eq!(config.llm.model, "qwen3:4b-instruct");
     }
 
     #[test]

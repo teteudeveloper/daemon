@@ -29,8 +29,8 @@ speed = 1.0                              # de 0.5 a 2.0
 "it" = "im_nicola"
 
 [llm]
-endpoint = "http://127.0.0.1:11434"      # só aceita endereços deste computador
-model = "qwen3:4b"                       # qwen3:8b pede cerca de 8 GB de VRAM
+endpoint = "http://127.0.0.1:11434"      # só aceita http e endereços deste computador
+model = "qwen3:4b-instruct"              # o qwen3:4b sem "instruct" é lento: raciocina antes de tudo
 max_tool_calls = 6
 
 [security]

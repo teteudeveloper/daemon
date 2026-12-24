@@ -1,8 +1,17 @@
 //! Understands requests, without executing anything.
 
+pub mod agent;
+mod claims;
 pub mod commands;
 pub mod controls;
+pub mod history;
 mod numbers;
+mod ollama;
+pub mod prompt;
+mod schema;
+mod sentences;
+
+pub use ollama::Ollama;
 
 use regex::Regex;
 

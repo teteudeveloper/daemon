@@ -49,12 +49,20 @@ pub enum ModelError {
     Unavailable(String),
     #[error("o modelo \"{0}\" não está instalado")]
     ModelNotFound(String),
+    #[error("o modelo \"{0}\" roda fora deste computador")]
+    Remote(String),
     #[error("resposta inválida da IA local: {0}")]
     InvalidResponse(String),
 }
 
 #[async_trait]
 pub trait LanguageModel: Send + Sync {
+    /// Gets the model ready for a request that starts like this one, so that the
+    /// first answer does not wait for it.
+    async fn prepare(&self, _: ModelRequest) -> Result<(), ModelError> {
+        Ok(())
+    }
+
     async fn stream(
         &self,
         request: ModelRequest,
