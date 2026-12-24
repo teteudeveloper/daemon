@@ -1,0 +1,23 @@
+[package]
+name = "daemon-audio"
+description = "Audio playback through the system's default output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+daemon-domain.workspace = true
+audioadapter-buffers.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+rubato.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
