@@ -1,6 +1,7 @@
 //! Commands to evaluate the voice and the hearing during development.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
@@ -20,7 +21,9 @@ use daemon_domain::{
         SpeechToText, SttError, SttHint, SttPass, TextToSpeech, Transcript, TtsError, VoiceId,
     },
 };
+use daemon_memory::SqliteMemory;
 use daemon_speech::Whisper;
+use tokio::sync::mpsc;
 
 use crate::{
     engines,
@@ -112,11 +115,12 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
             normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
             tts: screen.clone(),
             output: Arc::new(Nothing),
-            id: VoiceId(String::new()),
+            voices: HashMap::from([(Language::Portuguese, VoiceId(String::new()))]),
         },
         stt: Arc::new(Nothing),
         input: Arc::new(Nothing),
         model: Arc::new(engines::model(&config)?),
+        memory: Arc::new(SqliteMemory::new(paths.memory_file())),
         tools: engines::tools(
             &engines::boundaries(&config, &paths),
             &Arc::new(SystemRunner),
@@ -136,6 +140,7 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
             println!("  (pede confirmação, não executado)");
         }
     }
+    orchestrator.finish().await;
     Ok(())
 }
 
@@ -144,12 +149,17 @@ pub async fn say(
     voice: Option<&str>,
     out: Option<&Path>,
     text: &str,
+    language: Option<&str>,
 ) -> Result<()> {
     let voice = open(config, voice).await?;
-    match out {
-        Some(file) => write_wav(&voice, text, file).await,
-        None => voice.say(text).await,
+    let language = language.map_or(Language::Portuguese, Language::from_tag);
+    if let Some(file) = out {
+        return write_wav(&voice, text, &language, file).await;
     }
+    let (sender, texts) = mpsc::channel(1);
+    let _ = sender.try_send(text.to_owned());
+    drop(sender);
+    voice.say_all(texts, &language).await.map(drop)
 }
 
 pub async fn test_voice(config: &Config, voice: Option<&str>, out: Option<&Path>) -> Result<()> {
@@ -165,6 +175,7 @@ pub async fn test_voice(config: &Config, voice: Option<&str>, out: Option<&Path>
                 write_wav(
                     &voice,
                     phrase,
+                    &Language::Portuguese,
                     &directory.join(format!("{:02}.wav", index + 1)),
                 )
                 .await?;
@@ -244,14 +255,18 @@ pub async fn test_wake(config: &Config) -> Result<()> {
     Ok(())
 }
 
-async fn write_wav(voice: &Voice, text: &str, file: &Path) -> Result<()> {
+async fn write_wav(voice: &Voice, text: &str, language: &Language, file: &Path) -> Result<()> {
     let started = Instant::now();
     let mut first = None;
     let mut writer = None;
     let mut samples = 0;
     let mut sample_rate = 1;
-    for sentence in voice.normalizer.normalize(text)?.sentences() {
-        let clip = voice.tts.synthesize(&sentence, &voice.id).await?;
+    let id = voice
+        .voices
+        .get(language)
+        .with_context(|| format!("nenhuma voz para o idioma {language}"))?;
+    for sentence in voice.normalizer.normalize_in(text, language)?.sentences() {
+        let clip = voice.tts.synthesize(&sentence, id).await?;
         first.get_or_insert_with(|| started.elapsed());
         sample_rate = clip.sample_rate();
         samples += clip.samples().len();

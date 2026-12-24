@@ -16,7 +16,8 @@ macro_rules! dev_usage {
     () => {
         "
 Desenvolvimento:
-  say TEXTO      fala o texto; aceita --voice VOZ e --out ARQUIVO.wav
+  say TEXTO      fala o texto; aceita --voice VOZ, --language IDIOMA (como en)
+                 e --out ARQUIVO.wav
   voice-test     fala as 20 frases de avaliação; aceita --voice VOZ e --out PASTA
   hear ARQUIVO   transcreve um arquivo WAV
   try PEDIDO     atende um pedido escrito, ou vários em sequência; o que pede
@@ -85,6 +86,8 @@ pub struct Options {
     pub config: Option<PathBuf>,
     #[cfg(feature = "dev-text")]
     pub voice: Option<String>,
+    #[cfg(feature = "dev-text")]
+    pub language: Option<String>,
     #[cfg(feature = "dev-text")]
     pub out: Option<PathBuf>,
 }
@@ -156,6 +159,10 @@ fn options(
             #[cfg(feature = "dev-text")]
             "--voice" if speaks => {
                 options.voice = Some(value()?.to_string_lossy().into_owned());
+            }
+            #[cfg(feature = "dev-text")]
+            "--language" if speaks => {
+                options.language = Some(value()?.to_string_lossy().into_owned());
             }
             #[cfg(feature = "dev-text")]
             "--out" if speaks => options.out = Some(value()?.into()),

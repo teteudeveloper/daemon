@@ -1,8 +1,9 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Context, Result};
 use daemon_domain::{
     audio::AudioOutput,
+    language::Language,
     normalize::Normalizer,
     speech::{TextToSpeech, VoiceId},
 };
@@ -16,10 +17,17 @@ pub struct Voice {
     pub normalizer: Normalizer,
     pub tts: Arc<dyn TextToSpeech>,
     pub output: Arc<dyn AudioOutput>,
-    pub id: VoiceId,
+    /// The Portuguese one is always there.
+    pub voices: HashMap<Language, VoiceId>,
 }
 
 impl Voice {
+    pub fn speaks(&self, language: &Language) -> bool {
+        self.voices.contains_key(language)
+    }
+
+    /// Says something in Portuguese.
+    ///
     /// Starts with the first sentence while the others are still being
     /// synthesized, and returns when everything has been heard.
     pub async fn say(&self, raw: &str) -> Result<()> {
@@ -30,22 +38,32 @@ impl Voice {
             // The receiver only leaves early when it has an error to report.
             let _ = sender.send(raw.to_owned()).await;
         };
-        tokio::join!(send, self.say_all(texts)).1.map(drop)
+        tokio::join!(send, self.say_all(texts, &Language::Portuguese))
+            .1
+            .map(drop)
     }
 
     /// Speaks texts as they arrive, until there are no more. Returns whether
     /// there was anything to say.
-    pub async fn say_all(&self, mut texts: mpsc::Receiver<String>) -> Result<bool> {
+    pub async fn say_all(
+        &self,
+        mut texts: mpsc::Receiver<String>,
+        language: &Language,
+    ) -> Result<bool> {
+        let voice = self
+            .voices
+            .get(language)
+            .with_context(|| format!("nenhuma voz para o idioma {language}"))?;
         let (ready, mut queue) = mpsc::channel(AHEAD);
 
         let synthesize = async move {
             while let Some(raw) = texts.recv().await {
                 // Something like a lone emoji leaves nothing to be said.
-                let Ok(text) = self.normalizer.normalize(&raw) else {
+                let Ok(text) = self.normalizer.normalize_in(&raw, language) else {
                     continue;
                 };
                 for sentence in text.sentences() {
-                    let clip = self.tts.synthesize(&sentence, &self.id).await?;
+                    let clip = self.tts.synthesize(&sentence, voice).await?;
                     if ready.send(clip).await.is_err() {
                         // Playback failed, and its error is the one worth reporting.
                         return anyhow::Ok(());
@@ -138,7 +156,7 @@ mod tests {
                 log: Arc::clone(&log),
                 broken,
             }),
-            id: VoiceId("pm_alex".to_owned()),
+            voices: HashMap::from([(Language::Portuguese, VoiceId("pm_alex".to_owned()))]),
         };
         (voice, log)
     }
@@ -170,7 +188,7 @@ mod tests {
             sender.send("Dois.".to_owned()).await.unwrap();
             drop(sender);
         };
-        let (_, spoke) = tokio::join!(write, voice.say_all(texts));
+        let (_, spoke) = tokio::join!(write, voice.say_all(texts, &Language::Portuguese));
         assert!(spoke.unwrap());
         assert_eq!(
             *log.lock().unwrap(),

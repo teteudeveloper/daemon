@@ -8,6 +8,7 @@ pub mod history;
 mod numbers;
 mod ollama;
 pub mod prompt;
+pub mod remember;
 mod schema;
 mod sentences;
 

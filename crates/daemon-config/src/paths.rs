@@ -75,6 +75,11 @@ impl XdgPaths {
         self.data_dir.join("audit.jsonl")
     }
 
+    /// Memories and conversations.
+    pub fn memory_file(&self) -> PathBuf {
+        self.data_dir.join("memory.db")
+    }
+
     pub fn models_dir(&self) -> PathBuf {
         self.data_dir.join("models")
     }

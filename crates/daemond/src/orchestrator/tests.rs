@@ -8,6 +8,7 @@ use daemon_domain::{
     normalize::{Normalizer, SpeakableText},
     speech::{SttError, TextToSpeech, Transcript, TtsError, VoiceId},
 };
+use daemon_memory::SqliteMemory;
 use futures_util::{StreamExt, stream, stream::BoxStream};
 use tokio::{sync::oneshot, task::JoinHandle};
 
@@ -26,9 +27,13 @@ impl SpeechToText for FakeStt {
     async fn transcribe(&self, audio: AudioClip, hint: SttHint) -> Result<Transcript, SttError> {
         *self.transcribed.lock().unwrap() += u32::from(hint.pass == SttPass::Full);
         let text = self.script.lock().unwrap()[audio.samples().len()].clone();
+        let (language, text) = match text.strip_prefix("[en] ") {
+            Some(text) => (Language::English, text.to_owned()),
+            None => (Language::Portuguese, text),
+        };
         Ok(Transcript {
             text,
-            language: Language::Portuguese,
+            language,
             language_confidence: 1.0,
         })
     }
@@ -41,8 +46,16 @@ struct FakeTts {
 
 #[async_trait]
 impl TextToSpeech for FakeTts {
-    async fn synthesize(&self, text: &SpeakableText, _: &VoiceId) -> Result<AudioClip, TtsError> {
-        self.said.lock().unwrap().push(text.as_str().to_owned());
+    async fn synthesize(
+        &self,
+        text: &SpeakableText,
+        voice: &VoiceId,
+    ) -> Result<AudioClip, TtsError> {
+        let said = match voice.0.as_str() {
+            "pm_alex" => text.as_str().to_owned(),
+            other => format!("[{other}] {}", text.as_str()),
+        };
+        self.said.lock().unwrap().push(said);
         AudioClip::new(vec![0.0], 24_000).map_err(|error| TtsError::Failed(error.to_string()))
     }
 }
@@ -193,6 +206,7 @@ impl Tool for FakeTool {
 struct Room {
     stt: Arc<FakeStt>,
     model: Arc<FakeModel>,
+    memory: Arc<SqliteMemory>,
     tts: Arc<FakeTts>,
     input: Arc<FakeInput>,
     events: mpsc::Sender<SpeechEvent>,
@@ -218,10 +232,14 @@ impl Room {
             normalizer: Normalizer::default(),
             tts: tts.clone(),
             output: Arc::new(FakeOutput),
-            id: VoiceId("pm_alex".to_owned()),
+            voices: HashMap::from([
+                (Language::Portuguese, VoiceId("pm_alex".to_owned())),
+                (Language::English, VoiceId("am_michael".to_owned())),
+            ]),
         };
         let config = Config::parse("").unwrap();
         let model = Arc::new(FakeModel::default());
+        let memory = Arc::new(SqliteMemory::new(directory.join("memory.db")));
         let done = Arc::new(Mutex::default());
         let tools = ["volume", "power", "trash_file"].map(|name| {
             Arc::new(FakeTool {
@@ -234,6 +252,7 @@ impl Room {
             stt: stt.clone(),
             input: input.clone(),
             model: model.clone(),
+            memory: memory.clone(),
             tools: tools.into(),
             audit: AuditLog::new(directory.join("audit.jsonl")),
             config,
@@ -249,6 +268,7 @@ impl Room {
         Self {
             stt,
             model,
+            memory,
             tts,
             input,
             events,
@@ -325,6 +345,11 @@ impl Room {
                 format!("{} {}", line["tool"], line["stage"]).replace('"', "")
             })
             .collect()
+    }
+
+    async fn memories(&self) -> Vec<String> {
+        let all = self.memory.permanent().await.unwrap();
+        all.into_iter().map(|item| item.content).collect()
     }
 
     fn saved_name(&self) -> Option<String> {
@@ -726,4 +751,110 @@ async fn the_first_words_can_only_help() {
         room.wait(20).await;
         assert_eq!(room.done().len(), 1, "{first}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn memories_are_kept_and_forgotten_by_voice() {
+    let room = Room::new("remember");
+    let said = room
+        .say("Daemon, lembra que eu prefiro café sem açúcar")
+        .await;
+    assert_eq!(said, ["Certo, senhor Carlos.", "Vou lembrar."]);
+    assert_eq!(room.memories().await, ["eu prefiro café sem açúcar"]);
+
+    let told = room.say("o que você sabe sobre mim?").await.join(" ");
+    assert!(told.contains("eu prefiro café sem açúcar"), "{told}");
+    room.say("Daemon, qual café você recomenda?").await;
+    let messages = room.model.asked.lock().unwrap()[0].messages.clone();
+    let context = &messages[messages.len() - 2];
+    assert!(
+        matches!(context, ChatMessage::System(text) if text.contains("eu prefiro café sem açúcar"))
+    );
+
+    room.say("esquece isso").await;
+    assert!(room.memories().await.is_empty());
+    room.say("Daemon, qual café você recomenda?").await;
+    let asked = room.model.asked.lock().unwrap();
+    let messages = format!("{:?}", asked[1].messages);
+    assert!(!messages.contains("açúcar"), "{messages}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn secrets_are_refused_with_an_explanation() {
+    let room = Room::new("secret");
+    let said = room
+        .say("Daemon, lembra que a senha do banco é batata")
+        .await
+        .join(" ");
+    assert!(said.contains("não guardei"), "{said}");
+    assert!(room.memories().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_newer_fact_replaces_the_older_one() {
+    let room = Room::new("outdated");
+    room.say("Daemon, lembra que eu moro em Recife").await;
+    room.model.says(r#"{"outdated": 1}"#);
+    let said = room
+        .say("Daemon, lembra que eu moro em Natal")
+        .await
+        .join(" ");
+    assert!(said.contains("no lugar de"), "{said}");
+    assert_eq!(room.memories().await, ["eu moro em Natal"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn erasing_everything_needs_a_confirmation() {
+    let room = Room::new("erase");
+    room.say("Daemon, lembra que eu moro em Recife").await;
+    let question = room.say("apaga todas as memórias").await.join(" ");
+    assert!(question.contains("Confirma"), "{question}");
+    room.say("Sim").await;
+    assert_eq!(room.memories().await.len(), 1);
+    room.say("Confirmo").await;
+    assert!(room.memories().await.is_empty());
+    assert_eq!(
+        room.audited(),
+        ["forget_everything confirmed", "forget_everything verified"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_is_summarized_when_it_ends_and_can_be_resumed() {
+    let room = Room::new("resume-conversation");
+    room.say("Daemon, me ajuda com a viagem, eu prefiro hotel na praia")
+        .await;
+    room.model.says(
+        r#"{"keep": true, "topic": "Viagem", "summary": "Escolher um hotel.",
+            "notes": ["reservar o hotel"],
+            "facts": ["eu prefiro hotel na praia", "o usuário é rico"]}"#,
+    );
+    room.wait(700).await;
+    assert_eq!(room.memories().await, ["eu prefiro hotel na praia"]);
+
+    // Another conversation knows nothing about that one.
+    room.say("Daemon, conta uma piada").await;
+    let last = || format!("{:?}", room.model.asked.lock().unwrap().last().unwrap());
+    assert!(!last().contains("reservar o hotel"), "{}", last());
+
+    room.model
+        .says(r#"{"keep": false, "topic": "", "summary": "", "notes": [], "facts": []}"#);
+    let said = room.say("continua a conversa sobre a viagem").await;
+    assert_eq!(said, ["Retomando, senhor Carlos.", "Escolher um hotel."]);
+    room.say("o que falta fazer?").await;
+    assert!(last().contains("reservar o hotel") && last().contains("Escolher um hotel."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_answer_comes_in_the_language_of_the_question() {
+    let room = Room::new("english");
+    room.model.says("It is 25%.");
+    let said = room
+        .say("[en] Daemon, how full is the battery of my car?")
+        .await;
+    assert_eq!(said, ["[am_michael] It is 25 percent."]);
+    let asked = format!("{:?}", room.model.asked.lock().unwrap()[0].messages);
+    assert!(asked.contains("Fale inglês"), "{asked}");
+
+    assert_eq!(room.say("Daemon, conta uma piada").await, ["Entendi."]);
 }

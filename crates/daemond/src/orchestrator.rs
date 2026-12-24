@@ -1,3 +1,5 @@
+mod memories;
+
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -24,7 +26,8 @@ use daemon_domain::{
     audio::AudioClip,
     language::Language,
     listening::{AudioInput, InputMode, SpeechEvent, UtteranceId},
-    model::{LanguageModel, ModelError, ToolCall},
+    memory::{MemoryId, MemoryStore},
+    model::{ChatMessage, LanguageModel, ModelError, ToolCall},
     normalize::Normalizer,
     speech::{SpeechToText, SttError, SttHint, SttPass, Transcript},
     state::AssistantState,
@@ -38,6 +41,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     commands::request as tool_request,
     control::{ControlCommand, ControlRequest},
+    forget::ForgetEverythingTool,
     pronounce::PronounceTool,
     rename::RenameTool,
     voice::Voice,
@@ -67,6 +71,7 @@ pub struct Parts {
     pub stt: Arc<dyn SpeechToText>,
     pub input: Arc<dyn AudioInput>,
     pub model: Arc<dyn LanguageModel>,
+    pub memory: Arc<dyn MemoryStore>,
     pub tools: Vec<Arc<dyn Tool>>,
     pub audit: AuditLog,
     pub config: Config,
@@ -82,6 +87,14 @@ pub struct Orchestrator {
     input: Arc<dyn AudioInput>,
     agent: Arc<Agent>,
     history: History,
+    memory: Arc<dyn MemoryStore>,
+    /// The last thing kept in this conversation, for "esquece isso".
+    last_memory: Option<(MemoryId, String)>,
+    resumed: Option<memories::Resumed>,
+    /// The previous conversation, being summarized.
+    saving: Option<JoinHandle<()>>,
+    /// Of the current request, and so of its answer.
+    language: Language,
     /// When the model was last used.
     model_used: Option<Instant>,
     tools: HashMap<String, Arc<dyn Tool>>,
@@ -158,6 +171,7 @@ impl Orchestrator {
             stt,
             input,
             model,
+            memory,
             mut tools,
             audit,
             config,
@@ -167,6 +181,9 @@ impl Orchestrator {
         // The ones about the assistant itself are only for the fixed rules.
         let specs = tools.iter().map(|tool| tool.spec()).collect();
         tools.push(Arc::new(RenameTool { config_file }));
+        tools.push(Arc::new(ForgetEverythingTool {
+            memory: Arc::clone(&memory),
+        }));
         tools.push(Arc::new(PronounceTool {
             dictionary: dictionary.clone(),
         }));
@@ -183,6 +200,11 @@ impl Orchestrator {
             history: History::new(Duration::from_secs(
                 config.memory.conversation_idle_minutes * 60,
             )),
+            memory,
+            last_memory: None,
+            resumed: None,
+            saving: None,
+            language: Language::Portuguese,
             model_used: None,
             dictionary,
             matcher: matcher(&config),
@@ -240,10 +262,17 @@ impl Orchestrator {
         pending.is_some()
     }
 
+    /// Keeps the current conversation before the service ends.
+    pub async fn finish(&mut self) {
+        self.end_conversation();
+        self.finish_saving().await;
+    }
+
     fn deadline(&self) -> Option<Instant> {
         match self.state {
             AssistantState::AwaitingConfirmation { expires_at, .. }
             | AssistantState::FollowUp { expires_at } => Some(expires_at),
+            AssistantState::Idle => self.history.ends_at(),
             _ => None,
         }
     }
@@ -281,6 +310,10 @@ impl Orchestrator {
     }
 
     async fn on_deadline(&mut self) {
+        if self.state == AssistantState::Idle {
+            self.end_conversation();
+            return;
+        }
         let expired = self.pending.take();
         self.enter(AssistantState::Idle);
         if let Some(awaiting) = expired {
@@ -423,7 +456,15 @@ impl Orchestrator {
         };
         info!(waited = ?(now() - started), "request transcribed");
         let text = match transcript {
-            Ok(transcript) => transcript.text,
+            Ok(transcript) => {
+                // Languages without a voice are answered in Portuguese.
+                self.language = if self.voice.speaks(&transcript.language) {
+                    transcript.language
+                } else {
+                    Language::Portuguese
+                };
+                transcript.text
+            }
             Err(error) => {
                 error!(%error, "transcription failed");
                 String::new()
@@ -467,6 +508,10 @@ impl Orchestrator {
             self.respond(&format!("Pois não, {user}?")).await;
             return;
         }
+        // The conversation may have ended while the microphone was in use.
+        if self.history.ends_at().is_some_and(|end| now() >= end) {
+            self.end_conversation();
+        }
         match controls::recognize(request) {
             Some(Control::Rename { name }) => {
                 self.direct(request, RenameTool::NAME, RenameTool::arguments(&name))
@@ -478,6 +523,18 @@ impl Orchestrator {
                 ))
                 .await;
                 self.mute();
+            }
+            Some(Control::Remember { what }) => self.remember(what).await,
+            Some(Control::ForgetLast) => self.forget_last().await,
+            Some(Control::ForgetAbout { what }) => self.forget_about(&what).await,
+            Some(Control::ForgetEverything) => {
+                self.direct(request, ForgetEverythingTool::NAME, json!({}))
+                    .await;
+            }
+            Some(Control::TellMemories) => self.tell_memories().await,
+            Some(Control::NewConversation) => self.new_conversation().await,
+            Some(Control::ResumeConversation { about }) => {
+                self.resume_conversation(&about).await;
             }
             Some(Control::Pronounce { term, spoken }) => {
                 let args = PronounceTool::arguments(&term, &spoken);
@@ -585,10 +642,12 @@ impl Orchestrator {
     async fn think(&mut self, turn: &mut Turn) -> Result<Progress, ModelError> {
         let started = now();
         let system = self.instructions();
-        let history = self.history.messages(started);
+        let mut history = self.history.messages();
+        history.extend(self.context(turn.request()).await.map(ChatMessage::System));
         let (speak, mut sentences) = mpsc::channel::<String>(SENTENCES);
         let (relay, texts) = mpsc::channel(1);
-        let (agent, voice, state) = (&self.agent, &self.voice, &mut self.state);
+        let (agent, voice, language) = (&self.agent, &self.voice, &self.language);
+        let state = &mut self.state;
         let title = fold(&self.config.assistant.address_user_as);
         let relay = async move {
             while let Some(sentence) = sentences.recv().await {
@@ -606,7 +665,7 @@ impl Orchestrator {
             }
         };
         let think = tokio::time::timeout(MODEL_TIMEOUT, agent.think(system, history, turn, speak));
-        let (progress, (), spoken) = tokio::join!(think, relay, voice.say_all(texts));
+        let (progress, (), spoken) = tokio::join!(think, relay, voice.say_all(texts, language));
         if let Err(error) = spoken {
             error!(error = format!("{error:#}"), "could not speak");
         }
@@ -624,7 +683,12 @@ impl Orchestrator {
         prompt::system(&prompt::Context {
             name: &self.config.assistant.name,
             user: &self.config.assistant.address_user_as,
-            language: "português do Brasil",
+            language: match self.language {
+                Language::English => "inglês",
+                Language::Spanish => "espanhol",
+                Language::Italian => "italiano",
+                _ => "português do Brasil",
+            },
             date: &date,
         })
     }
@@ -824,6 +888,9 @@ impl Orchestrator {
             detail,
         };
         self.enter(AssistantState::Executing { action_id: id });
+        if name == ForgetEverythingTool::NAME {
+            self.stop_saving().await;
+        }
         // Written before, because turning off the computer leaves no time after.
         if !self.record(&entry(approval, None)) && approval == Stage::Confirmed {
             return self.refusal("não consegui registrar a ação, então não a executei");
@@ -890,6 +957,9 @@ impl Orchestrator {
             self.matcher = matcher(&self.config);
             let user = &self.config.assistant.address_user_as;
             return format!("Pronto, {user}. Agora pode me chamar de {name}.");
+        }
+        if tool == ForgetEverythingTool::NAME {
+            self.drop_conversation();
         }
         if tool == PronounceTool::NAME {
             match load_pronunciations(&self.dictionary) {

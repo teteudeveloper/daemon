@@ -32,6 +32,8 @@ pub struct ModelRequest {
     pub tools: Vec<ToolSpec>,
     /// Long reasoning delays the answer, so it is opt-in.
     pub thinking: bool,
+    /// A JSON Schema the whole answer must follow.
+    pub format: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

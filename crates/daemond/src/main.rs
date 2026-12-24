@@ -4,6 +4,7 @@ mod control;
 #[cfg(feature = "dev-text")]
 mod dev;
 mod engines;
+mod forget;
 mod orchestrator;
 mod pronounce;
 mod rename;
@@ -15,6 +16,7 @@ use anyhow::{Context, Result};
 use daemon_actions::{AuditLog, SystemRunner};
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths};
+use daemon_memory::SqliteMemory;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -76,6 +78,7 @@ fn dispatch() -> Result<()> {
                 options.voice.as_deref(),
                 options.out.as_deref(),
                 &text,
+                options.language.as_deref(),
             ))?;
         }
         #[cfg(feature = "dev-text")]
@@ -162,6 +165,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         stt: Arc::new(transcriber),
         input: Arc::new(microphone),
         model: Arc::new(engines::model(&config)?),
+        memory: Arc::new(SqliteMemory::new(paths.memory_file())),
         tools: engines::tools(
             &engines::boundaries(&config, paths),
             &Arc::new(SystemRunner),
@@ -176,6 +180,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
     }
+    orchestrator.finish().await;
     info!("service stopped");
     Ok(())
 }

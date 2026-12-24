@@ -57,6 +57,43 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// Too common to tell what a text is about.
+const COMMON: &[&str] = &[
+    "a", "ao", "as", "com", "como", "da", "das", "de", "do", "dos", "e", "ela", "ele", "em", "era",
+    "essa", "esse", "esta", "eu", "foi", "isso", "isto", "ja", "la", "mais", "mas", "me", "meu",
+    "meus", "minha", "minhas", "muito", "na", "nao", "nas", "no", "nos", "o", "os", "ou", "para",
+    "pela", "pelo", "por", "pra", "qual", "quando", "que", "quem", "se", "ser", "seu", "sobre",
+    "sua", "tem", "um", "uma", "voce",
+];
+
+fn words(text: &str) -> Vec<String> {
+    fold(text)
+        .split(' ')
+        .filter(|word| word.len() > 1 && !COMMON.contains(word))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// How many of the words of `query` are in `text`, from 0 to 1.
+pub fn relevance(query: &str, text: &str) -> f64 {
+    let (query, text) = (words(query), words(text));
+    if query.is_empty() {
+        return 0.0;
+    }
+    let found = query
+        .iter()
+        .filter(|word| text.iter().any(|other| same_root(word, other)))
+        .count();
+    found as f64 / query.len() as f64
+}
+
+/// "Viagem" and "viagens", "trabalho" and "trabalha".
+fn same_root(a: &str, b: &str) -> bool {
+    let common = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    let longest = a.chars().count().max(b.chars().count());
+    a == b || (common >= 4 && longest - common <= 3)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,5 +102,18 @@ mod tests {
     fn fold_ignores_accents_case_and_punctuation() {
         assert_eq!(fold("  Ô, DAEMON!  Não "), "o daemon nao");
         assert_eq!(fold("na\u{0303}o"), "nao");
+    }
+
+    #[test]
+    fn only_meaningful_words_count() {
+        assert_eq!(
+            relevance("a viagem para Recife", "Viagens: Recife em maio"),
+            1.0
+        );
+        assert_eq!(
+            relevance("qual é o meu time", "meu aniversário é em maio"),
+            0.0
+        );
+        assert_eq!(relevance("o que é isso", "isso é o que foi dito"), 0.0);
     }
 }

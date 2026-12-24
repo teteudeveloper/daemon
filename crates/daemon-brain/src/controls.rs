@@ -18,6 +18,22 @@ pub enum Control {
         spoken: String,
     },
     StopListening,
+    /// Keep something for good, in the user's words.
+    Remember {
+        what: String,
+    },
+    /// Forget the last thing that was kept or said.
+    ForgetLast,
+    ForgetAbout {
+        what: String,
+    },
+    ForgetEverything,
+    /// Tell what is known about the user.
+    TellMemories,
+    NewConversation,
+    ResumeConversation {
+        about: String,
+    },
 }
 
 /// Recognizes a control in what was said after the assistant's name.
@@ -43,12 +59,82 @@ pub fn recognize(request: &str) -> Option<Control> {
     if STOP_LISTENING.is_match(&fold(request)) {
         return Some(Control::StopListening);
     }
+    if let Some(control) = memory(request) {
+        return Some(control);
+    }
     let request = request.trim_start_matches([',', '.', '!', '?', ' ']);
     if let Some(control) = pronunciation(request) {
         return Some(control);
     }
     let name = clean_name(RENAME.captures(request)?.name("name")?.as_str())?;
     Some(Control::Rename { name })
+}
+
+fn memory(request: &str) -> Option<Control> {
+    // What to remember keeps its accents and capitals.
+    static REMEMBER: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?ix)^[\s,.]* (?:por\sfavor,?\s)? (?:se\s)?
+            (?: lembr[ae] | memoriz[ae] | guard[ae] | anot[ae] | grav[ae] | n[ãa]o\s(?:se\s)?esque[çc][ae] )
+            (?:-se)? (?:\s(?:a[íi]|isso|bem|na\smem[óo]ria))? (?:\sde)? (?:\s?[:,]\s?|\s)
+            que\s+ (?P<what>.+)$",
+        )
+    });
+    static FORGET_ALL: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:apaga|apague|esquece|esqueca|limpa|limpe|exclui|exclua) (?:tudo|(?:todas as |as )(?:suas |minhas )?memorias|(?:toda )?(?:a )?(?:sua )?memoria toda|toda (?:a )?(?:sua )?memoria|tudo (?:o )?que (?:voce )?(?:sabe|lembra|guardou)(?: (?:sobre|de) mim)?|tudo sobre mim)$",
+        )
+    });
+    static FORGET_LAST: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:esquece|esqueca) (?:isso|isto|o que eu (?:acabei de )?(?:disse|falei|dizer|falar))(?: que eu (?:te )?(?:disse|falei))?$",
+        )
+    });
+    static FORGET_ABOUT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:esquece|esqueca)|(?:apaga|apague) da (?:sua )?memoria) (?:(?:o )?que (?:eu (?:te )?(?:disse|falei) (?:sobre|que) )?|sobre )?(?:o |a |os |as )?(?P<what>.+)$",
+        )
+    });
+    static TELL: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:me (?:diz|diga|fala|conta) )?(?:o )?que (?:e que )?(?:voce )?(?:sabe|lembra|guardou|conhece)(?: voce)? (?:sobre|de|a respeito de) mim$|^quais (?:sao )?(?:as )?(?:suas )?memorias(?: voce tem)?(?: sobre mim)?$",
+        )
+    });
+    static NEW: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:vamos )?(?:comecar|comeca|comece|inicia|inicie|iniciar|abre|abrir) )?(?:uma )?(?:nova conversa|conversa nova)$|^(?:vamos )?(?:muda|mude|mudar) de assunto$",
+        )
+    });
+    static RESUME: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:vamos )?(?:continua|continue|continuar|retoma|retome|retomar|volta|volte|voltar)(?: para| pra)?(?: a| aquela| naquela| na)? conversa (?:sobre|de|do|da) (?:o |a |os |as )?(?P<about>.+)$",
+        )
+    });
+
+    let text = fold(request);
+    if FORGET_ALL.is_match(&text) {
+        Some(Control::ForgetEverything)
+    } else if FORGET_LAST.is_match(&text) {
+        Some(Control::ForgetLast)
+    } else if TELL.is_match(&text) {
+        Some(Control::TellMemories)
+    } else if NEW.is_match(&text) {
+        Some(Control::NewConversation)
+    } else if let Some(found) = RESUME.captures(&text) {
+        Some(Control::ResumeConversation {
+            about: found["about"].to_owned(),
+        })
+    } else if let Some(found) = REMEMBER.captures(request) {
+        let what = found["what"].trim_end_matches(['.', '!', ' ']).to_owned();
+        // "Lembra que dia é hoje?" is a question.
+        (!what.ends_with('?')).then_some(Control::Remember { what })
+    } else {
+        FORGET_ABOUT
+            .captures(&text)
+            .map(|found| Control::ForgetAbout {
+                what: found["what"].to_owned(),
+            })
+    }
 }
 
 /// "Spotify se pronuncia ispótifai", "a pronúncia de Spotify é ispótifai".
@@ -167,6 +253,55 @@ mod tests {
             "não para de ouvir música",
             "seu nome é uma frase longa demais para nome",
             "seu nome é 123",
+        ] {
+            assert_eq!(recognize(request), None, "{request}");
+        }
+    }
+
+    #[test]
+    fn memory_requests() {
+        let remember = |what: &str| Control::Remember {
+            what: what.to_owned(),
+        };
+        let about = |what: &str| Control::ForgetAbout {
+            what: what.to_owned(),
+        };
+        for (request, expected) in [
+            ("Lembra que eu prefiro café.", remember("eu prefiro café")),
+            (
+                "lembre-se de que moro em Recife",
+                remember("moro em Recife"),
+            ),
+            ("não esquece que sou alérgico", remember("sou alérgico")),
+            ("Anota aí que gosto de chá", remember("gosto de chá")),
+            ("esquece isso", Control::ForgetLast),
+            ("Esquece o que eu acabei de falar.", Control::ForgetLast),
+            ("esquece que eu prefiro café", about("eu prefiro cafe")),
+            ("esquece o meu aniversário", about("meu aniversario")),
+            ("apaga todas as memórias", Control::ForgetEverything),
+            (
+                "esquece tudo que você sabe sobre mim",
+                Control::ForgetEverything,
+            ),
+            ("O que você sabe sobre mim?", Control::TellMemories),
+            ("o que você lembra de mim", Control::TellMemories),
+            ("nova conversa", Control::NewConversation),
+            ("Vamos mudar de assunto.", Control::NewConversation),
+            (
+                "Continua a conversa sobre a viagem.",
+                Control::ResumeConversation {
+                    about: "viagem".to_owned(),
+                },
+            ),
+        ] {
+            assert_eq!(recognize(request), Some(expected), "{request}");
+        }
+        for request in [
+            "lembra que dia é hoje?",
+            "apaga o arquivo memórias",
+            "o que você sabe sobre buracos negros",
+            "continua a música",
+            "guarda o arquivo na pasta",
         ] {
             assert_eq!(recognize(request), None, "{request}");
         }

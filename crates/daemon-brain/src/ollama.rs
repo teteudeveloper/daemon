@@ -24,6 +24,8 @@ const SILENCE: Duration = Duration::from_secs(60);
 const CONTEXT_TOKENS: u32 = 6_144;
 /// About a minute and a half of speech.
 const ANSWER_TOKENS: u32 = 400;
+/// Cut in the middle, a structured answer would be useless.
+const STRUCTURED_TOKENS: u32 = 800;
 /// Added when the model cannot answer without reasoning first.
 const REASONING_TOKENS: u32 = 2_000;
 /// Low, since choosing tools asks for precision and not for creativity.
@@ -113,7 +115,7 @@ impl Ollama {
         } else {
             tokens
         };
-        let body = json!({
+        let mut body = json!({
             "model": self.model,
             "messages": request.messages.iter().map(message).collect::<Vec<_>>(),
             "tools": request.tools.iter().map(tool).collect::<Vec<_>>(),
@@ -126,6 +128,9 @@ impl Ollama {
                 "temperature": TEMPERATURE,
             },
         });
+        if let Some(format) = &request.format {
+            body["format"] = format.clone();
+        }
         self.post("/api/chat", &body).await
     }
 }
@@ -144,7 +149,16 @@ impl LanguageModel for Ollama {
         request: ModelRequest,
     ) -> Result<BoxStream<'static, ModelEvent>, ModelError> {
         let reader = Reader {
-            response: self.chat(&request, ANSWER_TOKENS).await?,
+            response: self
+                .chat(
+                    &request,
+                    if request.format.is_some() {
+                        STRUCTURED_TOKENS
+                    } else {
+                        ANSWER_TOKENS
+                    },
+                )
+                .await?,
             buffer: Vec::new(),
             ready: VecDeque::new(),
             ended: false,
@@ -396,6 +410,7 @@ mod tests {
             messages: vec![ChatMessage::User("oi".to_owned())],
             tools: Vec::new(),
             thinking: false,
+            format: None,
         }
     }
 

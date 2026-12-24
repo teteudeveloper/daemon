@@ -5,13 +5,19 @@ use std::{collections::VecDeque, sync::Arc};
 
 use daemon_domain::{
     action::ToolSpec,
+    memory::{MemoryId, MemoryItem},
     model::{ChatMessage, LanguageModel, ModelError, ModelEvent, ModelRequest, ToolCall},
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::{claims, schema, sentences::Sentences};
+use crate::{
+    claims,
+    remember::{self, Keepsake},
+    schema,
+    sentences::Sentences,
+};
 
 /// The model may correct invalid arguments this many times.
 const CORRECTIONS: u32 = 1;
@@ -67,6 +73,14 @@ impl Turn {
             ordered: claims::is_order(request),
             notice: false,
             notified: false,
+        }
+    }
+
+    /// What the user asked.
+    pub fn request(&self) -> &str {
+        match self.messages.first() {
+            Some(ChatMessage::User(request)) => request,
+            _ => "",
         }
     }
 
@@ -163,7 +177,81 @@ impl Agent {
             messages,
             tools: self.tools.clone(),
             thinking: false,
+            format: None,
         }
+    }
+
+    /// Asks for an answer in JSON, without tools.
+    async fn structured(
+        &self,
+        instructions: &str,
+        text: String,
+        format: Value,
+    ) -> Result<Value, ModelError> {
+        let request = ModelRequest {
+            messages: vec![
+                ChatMessage::System(instructions.to_owned()),
+                ChatMessage::User(text),
+            ],
+            tools: Vec::new(),
+            thinking: false,
+            format: Some(format),
+        };
+        let mut stream = self.model.stream(request).await?;
+        let mut answer = String::new();
+        while let Some(event) = stream.next().await {
+            match event {
+                ModelEvent::TextDelta(piece) => answer.push_str(&piece),
+                ModelEvent::ToolCall(_) => {}
+                ModelEvent::Finished => break,
+                ModelEvent::Failed(reason) => return Err(ModelError::InvalidResponse(reason)),
+            }
+        }
+        // The details of the error could quote the answer, which is private.
+        serde_json::from_str(&answer)
+            .map_err(|_| ModelError::InvalidResponse("JSON inválido".to_owned()))
+    }
+
+    /// What is worth keeping of a conversation that ended. `before` is the
+    /// summary of an older conversation that this one continued.
+    pub async fn summarize(
+        &self,
+        messages: &[ChatMessage],
+        before: Option<&str>,
+    ) -> Result<Option<Keepsake>, ModelError> {
+        if !remember::is_worth_reading(messages) {
+            return Ok(None);
+        }
+        let before = before.map_or_else(String::new, |summary| {
+            format!("Resumo do que já tinha sido conversado: {summary}\n\n")
+        });
+        let text = format!("{before}Conversa:\n{}", remember::transcript(messages));
+        let proposal = self
+            .structured(remember::SUMMARY_PROMPT, text, remember::summary_schema())
+            .await?;
+        Ok(remember::validate(proposal, messages))
+    }
+
+    /// The memory that a new fact makes outdated, if any.
+    pub async fn outdated(
+        &self,
+        fact: &str,
+        known: &[MemoryItem],
+    ) -> Result<Option<MemoryId>, ModelError> {
+        let candidates = remember::candidates(fact, known);
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let list: Vec<String> = candidates
+            .iter()
+            .enumerate()
+            .map(|(index, item)| format!("{}. {}", index + 1, item.content))
+            .collect();
+        let text = format!("Fatos antigos:\n{}\n\nFato novo: {fact}", list.join("\n"));
+        let answer = self
+            .structured(remember::REPLACE_PROMPT, text, remember::replace_schema())
+            .await?;
+        Ok(remember::chosen(&answer, &candidates))
     }
 
     /// Takes the next call the model asked for, if it is acceptable.

@@ -19,6 +19,8 @@ use whisper_rs::{
 
 use crate::worker::Worker;
 
+/// Plenty for the first words, where the name is.
+const WAKE_TOKENS: i32 = 64;
 const SAMPLE_RATE: u32 = 16_000;
 const QUEUE: usize = 4;
 /// Whisper refuses audio shorter than one second, so silence completes it.
@@ -296,6 +298,8 @@ fn run(
     if hint.pass == SttPass::Wake {
         // Retrying with more randomness costs time and invents words.
         params.set_temperature_inc(0.0);
+        // Other languages may put it in a loop.
+        params.set_max_tokens(WAKE_TOKENS);
     }
     if let Some(name) = &hint.assistant_name {
         params.set_initial_prompt(&prompt(name));

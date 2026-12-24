@@ -1,6 +1,6 @@
 //! Builds the concrete adapters from the configuration.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Context, Result};
 use daemon_actions::{
@@ -10,7 +10,7 @@ use daemon_actions::{
 use daemon_audio::Speaker;
 use daemon_brain::Ollama;
 use daemon_config::{Config, XdgPaths, load_pronunciations};
-use daemon_domain::{action::Tool, normalize::Normalizer, speech::VoiceId};
+use daemon_domain::{action::Tool, language::Language, normalize::Normalizer, speech::VoiceId};
 use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
 use ort::environment::Environment;
 
@@ -32,16 +32,21 @@ pub async fn voice(
     config: &Config,
     paths: &XdgPaths,
     environment: &Environment,
-    id: Option<&str>,
+    chosen: Option<&str>,
 ) -> Result<Voice> {
-    let id = match id {
-        Some(id) => id,
-        None => config
-            .tts
-            .voices
-            .get("pt-BR")
-            .context("nenhuma voz em português está configurada")?,
-    };
+    let mut voices: HashMap<Language, VoiceId> = config
+        .tts
+        .voices
+        .iter()
+        .map(|(tag, id)| (Language::from_tag(tag), VoiceId(id.clone())))
+        .collect();
+    if let Some(id) = chosen {
+        voices.insert(Language::Portuguese, VoiceId(id.to_owned()));
+    }
+    anyhow::ensure!(
+        voices.contains_key(&Language::Portuguese),
+        "nenhuma voz em português está configurada"
+    );
     let tts = Kokoro::load(
         environment.clone(),
         KokoroSettings {
@@ -55,7 +60,7 @@ pub async fn voice(
         normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
         tts: Arc::new(tts),
         output: Arc::new(Speaker::new()?),
-        id: VoiceId(id.to_owned()),
+        voices,
     })
 }
 
