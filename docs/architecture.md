@@ -11,7 +11,7 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 | `daemond` | montagem e ponto de entrada | escuta, confirma, executa e responde |
 | `daemon-speech` | voz com Kokoro; transcrição com Whisper | em uso |
 | `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
-| `daemon-actions` | ferramentas e auditoria | em uso; comando livre e pacotes na etapa 6 |
+| `daemon-actions` | ferramentas, comando livre, pacotes e auditoria | em uso |
 | `daemon-brain` | comandos diretos e IA | em uso |
 | `daemon-memory` | conversas e memória permanente em SQLite | em uso |
 | `daemon-ipc`, `daemon-orb` | indicador visual | etapa 7 |
@@ -49,6 +49,7 @@ microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whi
 
 - A transcrição começa já na primeira pausa e é refeita se a pessoa continuar falando.
 - Durante uma continuação ou confirmação, o nome não é exigido.
+- Enquanto o Daemon fala ou pensa, o microfone passa pelo cancelamento de eco do PipeWire, e o nome interrompe a resposta. As regras estão na [decisão 0011](decisions/0011-comando-livre-e-interrupcao.md).
 - Sem placa de vídeo dedicada, o modelo principal roda no processador, bem mais devagar.
 - `daemond mute` libera o microfone e `daemond unmute` volta a ouvir, por um socket só do usuário. "Para de ouvir" faz o mesmo que `mute`.
 
@@ -65,6 +66,7 @@ pedido ─► controles do assistente ─► comandos diretos ─► ferramenta 
 - As instruções da IA ficam em [config/prompts/system.md](../config/prompts/system.md) e são embutidas no binário.
 
 - As ferramentas usam `wpctl`, MPRIS, `systemd-logind`, `systemd-run`, `xdg-open` e `gio trash`.
+- Comandos livres e scripts rodam isolados, sem root e com limites de tempo, memória e saída.
 - Os aplicativos abrem em uma unidade própria e continuam abertos se o Daemon parar.
 - Toda ação fica em `~/.local/share/daemon/audit.jsonl`, legível só pelo usuário e sem senhas ou tokens.
 
@@ -128,8 +130,9 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-O teste de reprodução precisa de um dispositivo de áudio e só roda a pedido. Ele toca silêncio:
+O teste de reprodução precisa de um dispositivo de áudio (toca silêncio), e o do isolamento, de uma sessão do systemd. Os dois só rodam a pedido:
 
 ```
 cargo test -p daemon-audio -- --ignored
+cargo test -p daemon-actions -- --ignored
 ```
