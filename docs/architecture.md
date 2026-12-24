@@ -8,11 +8,11 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 |---|---|---|
 | `daemon-domain` | tipos, estados, contratos, aprovação de ações e normalização de texto | em uso |
 | `daemon-config` | configuração, dicionário de pronúncia e pastas XDG | em uso |
-| `daemond` | montagem e ponto de entrada | fala textos de teste; o serviço ainda não faz nada |
-| `daemon-speech` | voz com Kokoro; transcrição | voz pronta; transcrição na etapa 2 |
-| `daemon-audio` | reprodução; captura e VAD | reprodução pronta; captura na etapa 2 |
+| `daemond` | montagem e ponto de entrada | escuta, responde e troca de nome; ainda não executa pedidos |
+| `daemon-speech` | voz com Kokoro; transcrição com Whisper | em uso |
+| `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
 | `daemon-actions` | ferramentas e auditoria | etapa 3 |
-| `daemon-brain` | comandos diretos e IA | etapas 3 e 4 |
+| `daemon-brain` | comandos diretos e IA | só troca de nome e "para de ouvir"; o resto nas etapas 3 e 4 |
 | `daemon-memory` | conversas e memória permanente | etapa 5 |
 | `daemon-ipc`, `daemon-orb` | indicador visual | etapa 7 |
 
@@ -40,6 +40,17 @@ texto ─► Normalizer ─► frases ─► espeak-ng (fonemas) ─► Kokoro �
 - O callback de áudio só lê o buffer circular; não aloca, bloqueia nem registra logs.
 - Se o dispositivo de áudio sumir, a fala continua no novo dispositivo padrão. Após 3 segundos sem fala, ele é liberado.
 
+## Caminho da escuta
+
+```
+microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whisper pequeno (CPU) ─┬─ sem o nome ─► apagada
+                                                                                   └─ com o nome ─► fala inteira ─► Whisper principal (GPU) ─► pedido
+```
+
+- Durante uma continuação ou confirmação, o nome não é exigido.
+- Sem placa de vídeo dedicada, o modelo principal roda no processador, bem mais devagar.
+- `daemond mute` libera o microfone e `daemond unmute` volta a ouvir, por um socket só do usuário. "Para de ouvir" faz o mesmo que `mute`.
+
 ## Configuração
 
 O arquivo do usuário é aplicado sobre [config/daemon.toml](../config/daemon.toml), a única fonte dos valores padrão, embutida no binário. Campos desconhecidos são recusados e os valores inválidos são listados juntos.
@@ -50,9 +61,11 @@ O arquivo do usuário é aplicado sobre [config/daemon.toml](../config/daemon.to
 
 ## Desenvolvimento
 
-É preciso ter `rustup`, `espeak-ng` e os modelos, baixados para `~/.local/share/daemon/models`:
+Pacotes no Arch e derivados, e os modelos, baixados para `~/.local/share/daemon/models`:
 
 ```
+sudo pacman -S --needed rustup espeak-ng cmake clang vulkan-headers vulkan-icd-loader spirv-headers shaderc
+rustup default stable
 ./scripts/download-models.sh
 ```
 
@@ -62,6 +75,13 @@ Para ouvir a voz (a feature `dev-text` não faz parte do produto):
 cargo run -p daemond --features dev-text -- voice-test
 cargo run -p daemond --features dev-text -- voice-test --voice pm_santa
 cargo run -p daemond --features dev-text -- say "São 14:30, senhor Carlos."
+```
+
+Para ver o que é entendido do microfone, sem gravar nada, ou de arquivos WAV de 16 kHz:
+
+```
+cargo run -p daemond --features dev-text -- wake-test
+cargo run -p daemond --features dev-text -- hear arquivo.wav
 ```
 
 Verificações, iguais às da integração contínua:
