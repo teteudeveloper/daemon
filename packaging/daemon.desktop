@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Daemon
+GenericName=Assistente por voz
+Comment=Assistente pessoal por voz, que funciona só neste computador
+Exec=@BIN@/daemond open
+Icon=daemon
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Keywords=voz;assistente;microfone;
+Actions=mute;unmute;quit;
+
+[Desktop Action mute]
+Name=Parar de ouvir
+Exec=@BIN@/daemond mute
+
+[Desktop Action unmute]
+Name=Voltar a ouvir
+Exec=@BIN@/daemond unmute
+
+[Desktop Action quit]
+Name=Encerrar
+Exec=systemctl --user stop daemond.service
