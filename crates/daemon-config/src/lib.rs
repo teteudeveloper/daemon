@@ -3,6 +3,7 @@
 
 mod merge;
 mod paths;
+mod pronunciation;
 mod schema;
 mod validate;
 
@@ -12,6 +13,7 @@ use std::{
 };
 
 pub use paths::{HomeNotFound, XdgPaths};
+pub use pronunciation::{load_pronunciations, parse_pronunciations};
 pub use schema::{Assistant, Config, Llm, Memory, Security, Stt, Tts, Wake};
 
 /// The documented file shipped with the project is the single source of defaults.
@@ -59,11 +61,7 @@ fn list(problems: &[Problem]) -> String {
 impl Config {
     /// Reads and validates a file.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
-            path: path.to_owned(),
-            source,
-        })?;
-        Self::parse(&text)
+        Self::parse(&read_file(path)?)
     }
 
     /// Validates `text` layered over the defaults. Empty text yields the defaults.
@@ -81,6 +79,13 @@ impl Config {
             Err(ConfigError::Invalid(problems))
         }
     }
+}
+
+fn read_file(path: &Path) -> Result<String, ConfigError> {
+    fs::read_to_string(path).map_err(|source| ConfigError::Read {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 fn parse_table(text: &str) -> Result<toml::Table, ConfigError> {

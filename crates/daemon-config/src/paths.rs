@@ -56,6 +56,14 @@ impl XdgPaths {
     pub fn config_file(&self) -> PathBuf {
         self.config_dir.join("daemon.toml")
     }
+
+    pub fn pronunciation_file(&self) -> PathBuf {
+        self.config_dir.join("pronunciation.toml")
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.data_dir.join("models")
+    }
 }
 
 /// Expands a leading `~`. Entries are validated beforehand, see `validate`.

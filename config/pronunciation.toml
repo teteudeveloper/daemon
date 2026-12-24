@@ -1,9 +1,42 @@
 # Como falar nomes próprios e termos estrangeiros em português.
 # À esquerda, o termo escrito; à direita, a forma como deve soar.
+# Para mudar ou acrescentar termos, crie ~/.config/daemon/pronunciation.toml.
 
 ["pt-BR"]
+"Carlos" = "Carlos"
 "Daemon" = "dímon"
+
+# Programas e serviços
 "Linux" = "línucs"
 "Firefox" = "fáier fócs"
-"Spotify" = "espótifai"
+"Chrome" = "crôumi"
+"Spotify" = "ispótifai"
+"YouTube" = "iutúbi"
 "GitHub" = "guít râb"
+"Docker" = "dócker"
+"Windows" = "uíndous"
+"Visual Studio Code" = "víjual istúdio côudi"
+
+# Termos em inglês
+"Wi-Fi" = "uái fái"
+"Bluetooth" = "blutúfi"
+"e-mail" = "iméil"
+"download" = "daunlôudi"
+"notebook" = "nôutbuk"
+"backup" = "becápi"
+"online" = "onláini"
+"playlist" = "pláilist"
+"mouse" = "mause"
+
+# Unidades
+"gigabyte" = "guigabáite"
+"gigabytes" = "guigabáites"
+"megabyte" = "megabáite"
+"megabytes" = "megabáites"
+"terabyte" = "terabáite"
+"terabytes" = "terabáites"
+"quilobyte" = "quilobáite"
+"quilobytes" = "quilobáites"
+"gigabits" = "guigabíts"
+"gigahertz" = "guigarrértis"
+"megahertz" = "megarrértis"
