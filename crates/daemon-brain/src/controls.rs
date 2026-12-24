@@ -5,9 +5,18 @@ use std::sync::LazyLock;
 use daemon_domain::text::fold;
 use regex::Regex;
 
+use crate::pattern;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
-    Rename { name: String },
+    Rename {
+        name: String,
+    },
+    /// Correct how a term is spoken.
+    Pronounce {
+        term: String,
+        spoken: String,
+    },
     StopListening,
 }
 
@@ -35,8 +44,37 @@ pub fn recognize(request: &str) -> Option<Control> {
         return Some(Control::StopListening);
     }
     let request = request.trim_start_matches([',', '.', '!', '?', ' ']);
+    if let Some(control) = pronunciation(request) {
+        return Some(control);
+    }
     let name = clean_name(RENAME.captures(request)?.name("name")?.as_str())?;
     Some(Control::Rename { name })
+}
+
+/// "Spotify se pronuncia ispótifai", "a pronúncia de Spotify é ispótifai".
+fn pronunciation(request: &str) -> Option<Control> {
+    static CORRECTION: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?ix)^
+            (?: (?:o\s+(?:certo|correto)\s+é\s+)?
+                (?:(?:a\s+)? pron[úu]ncia\s+ (?:correta\s+)? d[eoa]\s+ (?P<a>.+?)\s+ é
+                  | pronuncia\s+ (?P<b>.+?)\s+ como
+                  | (?P<c>.+?)\s+ (?:se\s+)? (?:pronuncia(?:-se)?|se\s+(?:fala|lê|diz)) )
+            )\s+ (?:assim\s*[,:]?\s+)? (?P<spoken>.+)$",
+        )
+    });
+    let found = CORRECTION.captures(request)?;
+    let term = ["a", "b", "c"].iter().find_map(|name| found.name(name))?;
+    let clean = |text: &str| {
+        let text = text.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
+        let words = text.split_whitespace().count();
+        // Longer than this, it is a sentence and not a term.
+        (1..=4).contains(&words).then_some(text)
+    };
+    Some(Control::Pronounce {
+        term: clean(term.as_str())?,
+        spoken: clean(&found["spoken"])?,
+    })
 }
 
 /// Keeps up to three words that look like a name, capitalized.
@@ -64,12 +102,6 @@ fn capitalize(word: &str) -> String {
     })
 }
 
-/// Invariant: the patterns are literals exercised by the tests below.
-#[expect(clippy::expect_used)]
-fn pattern(source: &str) -> Regex {
-    Regex::new(source).expect("fixed pattern must be valid")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +120,29 @@ mod tests {
                 name: name.to_owned(),
             };
             assert_eq!(recognize(request), Some(expected), "{request}");
+        }
+    }
+
+    #[test]
+    fn pronunciation_corrections_are_recognized() {
+        for (request, term, spoken) in [
+            ("Spotify se pronuncia ispótifai.", "Spotify", "ispótifai"),
+            ("a pronúncia de Discord é discórdi", "Discord", "discórdi"),
+            ("pronuncia Steam como istím", "Steam", "istím"),
+            ("Wi-Fi se fala assim: uái fái", "Wi-Fi", "uái fái"),
+        ] {
+            let expected = Control::Pronounce {
+                term: term.to_owned(),
+                spoken: spoken.to_owned(),
+            };
+            assert_eq!(recognize(request), Some(expected), "{request}");
+        }
+        for request in [
+            "como se pronuncia",
+            "pronuncia Steam",
+            "ele me disse ontem que isso se pronuncia de outro jeito mesmo",
+        ] {
+            assert_eq!(recognize(request), None, "{request}");
         }
     }
 
