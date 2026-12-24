@@ -14,6 +14,10 @@ use tracing::{debug, warn};
 /// Audio kept ahead of the device. Long enough to absorb scheduling delays, and
 /// irrelevant to interruptions, which discard it.
 const BUFFER_MILLIS: usize = 400;
+/// The volume while someone talks over the assistant.
+const DUCKED: f32 = 0.25;
+/// How much the volume changes at each sample, slowly enough not to click.
+const FADE: f32 = 0.0005;
 
 /// An open stream on the default output, fed through a lock-free buffer.
 pub(crate) struct Output {
@@ -31,7 +35,8 @@ struct Signals {
 }
 
 impl Output {
-    pub fn open(preferred_rate: u32) -> Result<Self, AudioError> {
+    /// `ducked` says when to play quietly.
+    pub fn open(preferred_rate: u32, ducked: &Arc<AtomicBool>) -> Result<Self, AudioError> {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or_else(|| AudioError::NoOutput("nenhum dispositivo padrão".to_owned()))?;
@@ -42,9 +47,9 @@ impl Output {
         let (samples, queue) = RingBuffer::new(sample_rate as usize * BUFFER_MILLIS / 1000);
         let signals = Arc::new(Signals::default());
         let stream = match config.sample_format() {
-            SampleFormat::F32 => build::<f32>(&device, &config, queue, &signals),
-            SampleFormat::I16 => build::<i16>(&device, &config, queue, &signals),
-            SampleFormat::I32 => build::<i32>(&device, &config, queue, &signals),
+            SampleFormat::F32 => build::<f32>(&device, &config, queue, &signals, ducked),
+            SampleFormat::I16 => build::<i16>(&device, &config, queue, &signals, ducked),
+            SampleFormat::I32 => build::<i32>(&device, &config, queue, &signals, ducked),
             other => {
                 return Err(AudioError::NoOutput(format!(
                     "formato {other} não suportado"
@@ -106,10 +111,13 @@ fn build<T: SizedSample + FromSample<f32>>(
     config: &SupportedStreamConfig,
     mut queue: Consumer<f32>,
     signals: &Arc<Signals>,
+    ducked: &Arc<AtomicBool>,
 ) -> Result<Stream, AudioError> {
     let channels = usize::from(config.channels());
     let in_callback = Arc::clone(signals);
     let on_error = Arc::clone(signals);
+    let ducked = Arc::clone(ducked);
+    let mut gain = 1.0_f32;
     device
         .build_output_stream(
             config.config(),
@@ -119,8 +127,14 @@ fn build<T: SizedSample + FromSample<f32>>(
                     while queue.pop().is_ok() {}
                     in_callback.discard.store(false, Ordering::Release);
                 }
+                let target = if ducked.load(Ordering::Acquire) {
+                    DUCKED
+                } else {
+                    1.0
+                };
                 for frame in data.chunks_mut(channels) {
-                    frame.fill(T::from_sample(queue.pop().unwrap_or(0.0)));
+                    gain += (target - gain).clamp(-FADE, FADE);
+                    frame.fill(T::from_sample(queue.pop().unwrap_or(0.0) * gain));
                 }
             },
             move |error: cpal::Error| {

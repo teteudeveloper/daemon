@@ -95,6 +95,10 @@ impl Segmenter {
             .map(|utterance| SpeechEvent::Dropped { id: utterance.id })
     }
 
+    pub fn is_idle(&self) -> bool {
+        self.current.is_none()
+    }
+
     pub fn discard(&mut self, id: UtteranceId) {
         if self
             .current

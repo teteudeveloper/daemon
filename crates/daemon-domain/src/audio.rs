@@ -71,6 +71,9 @@ pub trait AudioOutput: Send + Sync {
 
     /// Silences the output at once and forgets what was queued.
     fn stop(&self);
+
+    /// Lowers the volume while someone talks over it, or restores it.
+    fn duck(&self, _quiet: bool) {}
 }
 
 #[cfg(test)]

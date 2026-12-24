@@ -1,7 +1,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
     thread,
@@ -29,6 +29,7 @@ pub struct Speaker {
     commands: mpsc::Sender<Command>,
     /// Grows with each stop; commands from an older generation are ignored.
     generation: Arc<AtomicU64>,
+    ducked: Arc<AtomicBool>,
 }
 
 type Reply = oneshot::Sender<Result<(), AudioError>>;
@@ -46,12 +47,15 @@ impl Speaker {
         let (commands, queue) = mpsc::channel();
         let generation = Arc::new(AtomicU64::new(0));
         let current = Arc::clone(&generation);
+        let ducked = Arc::new(AtomicBool::new(false));
+        let quiet = Arc::clone(&ducked);
         thread::Builder::new()
             .name("speaker".to_owned())
             .spawn(move || {
                 Player {
                     output: None,
                     current,
+                    ducked: quiet,
                     handled: 0,
                 }
                 .serve(&queue);
@@ -60,6 +64,7 @@ impl Speaker {
         Ok(Self {
             commands,
             generation,
+            ducked,
         })
     }
 
@@ -88,11 +93,16 @@ impl AudioOutput for Speaker {
     fn stop(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
+
+    fn duck(&self, quiet: bool) {
+        self.ducked.store(quiet, Ordering::Release);
+    }
 }
 
 struct Player {
     output: Option<Output>,
     current: Arc<AtomicU64>,
+    ducked: Arc<AtomicBool>,
     /// The last generation whose leftovers were discarded.
     handled: u64,
 }
@@ -181,7 +191,7 @@ impl Player {
         }
         let output = match &mut self.output {
             Some(output) => output,
-            empty => match Output::open(clip.sample_rate()) {
+            empty => match Output::open(clip.sample_rate(), &self.ducked) {
                 Ok(output) => empty.insert(output),
                 Err(error) => return Ok(Err(error)),
             },

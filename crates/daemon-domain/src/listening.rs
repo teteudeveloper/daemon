@@ -38,6 +38,9 @@ pub enum SpeechEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputMode {
     Listening,
+    /// The assistant is busy or speaking, but can be interrupted. Its own voice
+    /// is cancelled; where that is not possible, it is the same as `Paused`.
+    Overhearing,
     /// Audio is thrown away, so the assistant does not hear itself.
     Paused,
     /// The microphone is given back to the system.

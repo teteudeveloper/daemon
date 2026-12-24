@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU8, Ordering},
@@ -23,6 +23,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     device::is_notice,
+    echo::EchoCanceller,
     resample::StreamResampler,
     segmenter::{FRAME, SAMPLE_RATE, Segmenter},
     vad::VoiceDetector,
@@ -33,6 +34,11 @@ const POLL: Duration = Duration::from_millis(20);
 const RETRY: Duration = Duration::from_secs(2);
 /// A microphone that delivers nothing for this long is considered lost.
 const STALLED: Duration = Duration::from_secs(3);
+/// After speaking, for how long the echo is still cancelled. It takes some
+/// processing, so it is not kept when the conversation is over.
+const CONVERSATION: Duration = Duration::from_secs(12);
+/// Between attempts to cancel the echo, after a failure.
+const ECHO_RETRY: Duration = Duration::from_secs(60);
 /// Events waiting for the orchestrator.
 const QUEUE: usize = 32;
 
@@ -51,10 +57,12 @@ struct Controls {
 
 impl Microphone {
     /// Loads the voice detector and starts listening. The microphone itself may
-    /// be missing: it is used as soon as it appears.
+    /// be missing: it is used as soon as it appears. `runtime` is where
+    /// temporary files go.
     pub fn start(
         environment: Environment,
         vad_model: PathBuf,
+        runtime: PathBuf,
     ) -> Result<(Self, mpsc::Receiver<SpeechEvent>), AudioError> {
         let detector = VoiceDetector::load(&environment, &vad_model)?;
         let (events, receiver) = mpsc::channel(QUEUE);
@@ -68,6 +76,9 @@ impl Microphone {
             detector,
             segmenter: Segmenter::default(),
             events,
+            runtime,
+            overheard: None,
+            echo_failed: None,
         };
         thread::Builder::new()
             .name("microphone".to_owned())
@@ -102,6 +113,7 @@ fn encode(mode: InputMode) -> u8 {
         InputMode::Listening => 0,
         InputMode::Paused => 1,
         InputMode::Released => 2,
+        InputMode::Overhearing => 3,
     }
 }
 
@@ -110,6 +122,11 @@ struct Listener {
     detector: VoiceDetector,
     segmenter: Segmenter,
     events: mpsc::Sender<SpeechEvent>,
+    runtime: PathBuf,
+    /// When the assistant was last speaking or busy.
+    overheard: Option<Instant>,
+    /// When cancelling the echo last failed.
+    echo_failed: Option<Instant>,
 }
 
 /// The orchestrator is gone, so there is nobody left to listen for.
@@ -146,6 +163,13 @@ impl Listener {
                 }
                 continue;
             };
+            if self.is_mode(InputMode::Overhearing) {
+                self.overheard = Some(Instant::now());
+            }
+            if let Some(better) = self.better_than(open) {
+                *open = better;
+                self.detector.reset();
+            }
             let frames = open.read();
             if open.is_lost() {
                 warn!("microphone lost");
@@ -155,7 +179,8 @@ impl Listener {
                 }
                 continue;
             }
-            if self.process(&frames).is_err() {
+            let cancelled = open.echo.is_some();
+            if self.process(&frames, cancelled).is_err() {
                 return;
             }
             thread::sleep(POLL);
@@ -166,7 +191,39 @@ impl Listener {
         self.controls.mode.load(Ordering::Acquire) == encode(mode)
     }
 
-    fn process(&mut self, frames: &[Vec<f32>]) -> Result<(), Closed> {
+    /// Another way of listening, when the current one is not the best for what
+    /// the assistant is doing.
+    fn better_than(&mut self, current: &Input) -> Option<Input> {
+        if self.is_mode(InputMode::Overhearing) {
+            let failed = self
+                .echo_failed
+                .is_some_and(|moment| moment.elapsed() < ECHO_RETRY);
+            if current.echo.is_some() || failed {
+                return None;
+            }
+            return match Input::without_echo(&self.runtime) {
+                Ok(input) => {
+                    debug!("cancelling the echo");
+                    Some(input)
+                }
+                Err(error) => {
+                    warn!(%error, "the assistant cannot be interrupted while speaking");
+                    self.echo_failed = Some(Instant::now());
+                    None
+                }
+            };
+        }
+        let over = self
+            .overheard
+            .is_none_or(|moment| moment.elapsed() > CONVERSATION);
+        if current.echo.is_some() && over && self.segmenter.is_idle() {
+            // When it fails, the current one still works.
+            return Input::open().ok();
+        }
+        None
+    }
+
+    fn process(&mut self, frames: &[Vec<f32>], cancelled: bool) -> Result<(), Closed> {
         let discarded = std::mem::take(
             &mut *self
                 .controls
@@ -177,7 +234,9 @@ impl Listener {
         for id in discarded {
             self.segmenter.discard(id);
         }
-        if !self.is_mode(InputMode::Listening) {
+        let hearing = self.is_mode(InputMode::Listening)
+            || (cancelled && self.is_mode(InputMode::Overhearing));
+        if !hearing {
             return self.reset();
         }
         for frame in frames {
@@ -211,7 +270,9 @@ impl Listener {
 /// An open microphone, delivering 16 kHz frames.
 struct Input {
     /// Keeps the device recording for as long as it exists.
-    _stream: Stream,
+    _stream: Option<Stream>,
+    /// Used instead of the device, while the assistant speaks.
+    echo: Option<EchoCanceller>,
     queue: Consumer<f32>,
     resampler: StreamResampler,
     pending: Vec<f32>,
@@ -239,11 +300,27 @@ impl Input {
         }?;
         stream.play().map_err(unavailable)?;
         Ok(Self {
-            _stream: stream,
+            _stream: Some(stream),
+            echo: None,
             queue,
             resampler: StreamResampler::new(sample_rate, SAMPLE_RATE)?,
             pending: Vec::new(),
             sample_rate,
+            broken,
+            last_audio: Instant::now(),
+        })
+    }
+
+    fn without_echo(runtime: &Path) -> Result<Self, AudioError> {
+        let broken = Arc::new(AtomicBool::new(false));
+        let (echo, queue) = EchoCanceller::start(runtime, &broken)?;
+        Ok(Self {
+            _stream: None,
+            echo: Some(echo),
+            queue,
+            resampler: StreamResampler::new(SAMPLE_RATE, SAMPLE_RATE)?,
+            pending: Vec::new(),
+            sample_rate: SAMPLE_RATE,
             broken,
             last_audio: Instant::now(),
         })
@@ -266,8 +343,10 @@ impl Input {
         frames
     }
 
-    fn is_lost(&self) -> bool {
-        self.broken.load(Ordering::Acquire) || self.last_audio.elapsed() > STALLED
+    fn is_lost(&mut self) -> bool {
+        self.echo.as_mut().is_some_and(EchoCanceller::is_lost)
+            || self.broken.load(Ordering::Acquire)
+            || self.last_audio.elapsed() > STALLED
     }
 }
 

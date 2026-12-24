@@ -1,6 +1,7 @@
 //! Audio playback, capture and voice detection.
 
 mod device;
+mod echo;
 mod microphone;
 mod resample;
 mod segmenter;
