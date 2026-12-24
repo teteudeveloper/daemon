@@ -3,11 +3,10 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::LazyLock,
 };
 
+use daemon_domain::secrets::mask;
 use jiff::ZonedDateTime;
-use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -136,27 +135,6 @@ fn without_secrets(value: &Value) -> Value {
             .collect(),
         other => other.clone(),
     }
-}
-
-/// Hides passwords, tokens and keys. It prefers hiding too much.
-fn mask(text: &str) -> String {
-    /// Invariant: the pattern is a literal exercised by the tests below.
-    #[expect(clippy::expect_used)]
-    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?ix)
-            (?: senha | password | passwd | token | secret | segredo | api[_-]?key | chave )
-                \s* (?: [:=] | \s é \s | \s is \s ) \s* \S+
-            | \b (?: sk | pk | ghp | gho | github_pat | glpat | xox[abp] ) [-_] [\w-]{8,}
-            | \b AKIA [A-Z0-9]{12,}
-            | \b eyJ [\w-]+ \. [\w.-]+
-            | -----BEGIN [\s\S]*
-            | \b [0-9a-f]{32,} \b
-            ",
-        )
-        .expect("fixed pattern must be valid")
-    });
-    SECRET.replace_all(text, "[oculto]").into_owned()
 }
 
 #[cfg(test)]

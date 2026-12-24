@@ -9,6 +9,7 @@ pub mod listening;
 pub mod memory;
 pub mod model;
 pub mod normalize;
+pub mod secrets;
 pub mod speech;
 pub mod state;
 pub mod text;
