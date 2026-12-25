@@ -17,35 +17,43 @@ Sem placa da NVIDIA, use o pacote `ollama` no lugar de `ollama-cuda`.
 
 O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1 GB de voz e 2,5 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar.
 
-Depois disso, o Daemon inicia com a sessão gráfica. Procure "Daemon" no menu de aplicativos para abri-lo; o mesmo ícone tem as opções de parar de ouvir, voltar a ouvir e encerrar.
+Depois disso, o Daemon inicia com a sessão gráfica. Procure "Daemon" no menu de aplicativos para abri-lo; o mesmo ícone tem as opções de ligar ou desligar o microfone e de encerrar.
 
 ## Usar
 
-Chame pelo nome e faça o pedido:
+Com o microfone ligado, é só falar. Não precisa chamar pelo nome:
 
-- "Daemon, que horas são?"
-- "Daemon, abre o Spotify."
-- "Daemon, acha o PDF mais recente e abre."
-- "Daemon, lembra que a reunião é na quinta."
-- "Daemon, seu nome agora é Jarvis."
-- "Daemon, para." interrompe a resposta.
-- "Daemon, para de ouvir." solta o microfone.
+- "Que horas são?"
+- "Abre o Spotify."
+- "Acha o PDF mais recente e abre."
+- "Lembra que a reunião é na quinta."
+- "Quem é você?"
+- "Para." interrompe a resposta.
+- "Desliga o microfone."
+- "Pode encerrar." fecha o Daemon.
+
+Como tudo o que é dito vira pedido, desligue o microfone em chamadas ou com a TV ligada. Para ele só atender quando ouvir o nome, use `name_required = true` em `[wake]`.
 
 Ações arriscadas só acontecem depois que você diz "confirmo".
 
 ## Indicador
 
-Dois olhos aparecem em um canto da tela enquanto ele trabalha:
+Dois olhos ficam em um canto da tela enquanto o Daemon estiver aberto.
+
+- **Clique:** liga ou desliga o microfone.
+- **Botão direito:** encerra o Daemon.
 
 | Aparência | Significado |
 |---|---|
-| ausentes | em repouso, esperando o nome |
+| azul-acinzentados | esperando você falar |
 | azuis, abertos | ouvindo você |
-| brancos, semicerrados | pensando ou executando |
+| brancos, semicerrados | iniciando, pensando ou executando |
 | cianos | falando |
 | âmbar | esperando o seu "confirmo" |
 | vermelhos, por um instante | algo falhou |
-| cinza, fechados | microfone desligado; clique neles para ligar |
+| cinza, fechados, com o microfone em vermelho | microfone desligado |
+
+Para um atalho de teclado, associe-o a `~/.local/bin/daemond toggle`.
 
 ## Configurar
 
@@ -57,6 +65,8 @@ systemctl --user restart daemond
 ```
 
 Se o comando não for encontrado, use `~/.local/bin/daemond`.
+
+Para ele saber quem você é, escreva em `~/.config/daemon/profile.md` o que quiser que ele saiba: profissão, projetos, preferências. Não coloque senhas. Nomes que ele costuma entender errado vão em `vocabulary`, na seção `[stt]`.
 
 ## Quando algo não funciona
 
