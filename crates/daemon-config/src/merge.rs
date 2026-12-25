@@ -57,11 +57,13 @@ fn mismatch(default: &Value, value: &Value) -> Option<&'static str> {
         (Value::Integer(_), Value::Integer(number)) if *number < 0 => Some("não pode ser negativo"),
         (Value::Integer(_), Value::Integer(_))
         | (Value::Float(_), Value::Float(_) | Value::Integer(_))
+        | (Value::Boolean(_), Value::Boolean(_))
         | (Value::String(_), Value::String(_)) => None,
         // Every list in the configuration holds text.
         (Value::Array(_), Value::Array(items)) if items.iter().all(Value::is_str) => None,
         (Value::Integer(_), _) => Some("deveria ser um número inteiro"),
         (Value::Float(_), _) => Some("deveria ser um número"),
+        (Value::Boolean(_), _) => Some("deveria ser true ou false"),
         (Value::String(_), _) => Some("deveria ser um texto"),
         (Value::Array(_), _) => Some("deveria ser uma lista de textos"),
         (Value::Table(_), _) => Some("deveria ser uma seção"),
