@@ -1,5 +1,6 @@
 use std::{
     path::{Path, PathBuf},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -183,20 +184,7 @@ impl Models {
             }
             SttPass::Full => {
                 let speech = audio.duration().saturating_sub(PADDING);
-                let (language, confidence) = if is_short(speech) {
-                    (hint.default_language.clone(), 1.0)
-                } else {
-                    let (detected, confidence) = detect(&mut self.main, &samples, self.threads)?;
-                    let chosen =
-                        choose_language(detected, confidence, speech, &hint.default_language);
-                    (chosen, confidence)
-                };
-                let text = run(&mut self.main, &samples, &language, hint, self.threads, 0)?;
-                Transcript {
-                    text,
-                    language,
-                    language_confidence: confidence,
-                }
+                self.transcribe_all(&samples, speech, hint)?
             }
         };
         debug!(
@@ -206,6 +194,57 @@ impl Models {
             "speech transcribed"
         );
         Ok(transcript)
+    }
+}
+
+impl Models {
+    /// Assumes the default language while the small model checks it, since it is
+    /// almost always right and telling languages apart takes as long as reading.
+    fn transcribe_all(
+        &mut self,
+        samples: &[f32],
+        speech: Duration,
+        hint: &SttHint,
+    ) -> Result<Transcript, SttError> {
+        let default = &hint.default_language;
+        let threads = self.threads;
+        let choose = |state: &mut WhisperState| {
+            let (detected, confidence) = detect(state, samples, threads)?;
+            let chosen = choose_language(detected, confidence, speech, default);
+            Ok::<_, SttError>((chosen, confidence))
+        };
+        let (wake, main) = (&mut self.wake, &mut self.main);
+        let (text, guess) = thread::scope(|scope| {
+            let guess = (!is_short(speech)).then(|| scope.spawn(|| choose(wake)));
+            let text = run(main, samples, default, hint, threads, 0);
+            (text, guess.map(|guess| guess.join().map_err(|_| stopped())))
+        });
+        let text = text?;
+        let assumed = Transcript {
+            text,
+            language: default.clone(),
+            language_confidence: 1.0,
+        };
+        let Some(guess) = guess else {
+            return Ok(assumed);
+        };
+        let (language, confidence) = guess??;
+        if language == *default {
+            return Ok(Transcript {
+                language_confidence: confidence,
+                ..assumed
+            });
+        }
+        // The small model gets it wrong more often.
+        let (language, confidence) = choose(main)?;
+        if language == *default {
+            return Ok(assumed);
+        }
+        Ok(Transcript {
+            text: run(main, samples, &language, hint, threads, 0)?,
+            language,
+            language_confidence: confidence,
+        })
     }
 }
 

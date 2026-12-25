@@ -48,7 +48,7 @@ microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whi
                                                                                    └─ com o nome ─► fala inteira ─► Whisper principal (GPU) ─► pedido
 ```
 
-- A fala termina depois de `assistant.answer_after_seconds` de silêncio. A transcrição começa antes, em uma pausa de cerca de 1 segundo, e é refeita se a pessoa continuar falando. As regras estão na [decisão 0014](decisions/0014-pausas-e-conversa-simultanea.md).
+- A transcrição começa em uma pausa de 0,2 segundo, e as palavras dizem quanto esperar: pouco para um pedido completo, até `assistant.answer_after_seconds` para uma frase incompleta. As regras estão na [decisão 0015](decisions/0015-resposta-rapida-e-internet.md).
 - Por padrão, o nome não é exigido: tudo o que é dito é um pedido, menos ruídos e interjeições. Com `wake.name_required = true`, vale o caminho acima, e só uma continuação ou confirmação dispensa o nome.
 - Nada muda nas ações arriscadas: elas continuam exigindo "confirmo". As regras estão na [decisão 0013](decisions/0013-conversa-aberta.md).
 - Enquanto o Daemon fala ou pensa, o microfone passa pelo cancelamento de eco do PipeWire, e o nome interrompe a resposta. As regras estão na [decisão 0011](decisions/0011-comando-livre-e-interrupcao.md).

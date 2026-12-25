@@ -10,7 +10,7 @@ use daemon_domain::{
     normalize::Normalizer,
     speech::{TextToSpeech, VoiceId},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// Sentences synthesized ahead of the one being played.
 const AHEAD: usize = 2;
@@ -24,6 +24,8 @@ pub struct Voice {
     pub voices: HashMap<Language, VoiceId>,
     /// What was said since the last time it started speaking.
     pub said: Mutex<String>,
+    /// Someone else is talking, so nothing new is said.
+    pub yielding: watch::Sender<bool>,
 }
 
 impl Voice {
@@ -34,6 +36,12 @@ impl Voice {
     /// The words already on their way to the speaker.
     pub fn saying(&self) -> String {
         self.words().clone()
+    }
+
+    /// Speaks low, and starts no other sentence, while someone else talks.
+    pub fn give_way(&self, yielding: bool) {
+        self.output.duck(yielding);
+        self.yielding.send_replace(yielding);
     }
 
     fn words(&self) -> std::sync::MutexGuard<'_, String> {
@@ -71,6 +79,7 @@ impl Voice {
         let (ready, mut queue) = mpsc::channel(AHEAD);
         self.words().clear();
 
+        let mut first = true;
         let synthesize = async move {
             while let Some(raw) = texts.recv().await {
                 // Something like a lone emoji leaves nothing to be said.
@@ -82,7 +91,13 @@ impl Voice {
                     words.push_str(&raw);
                     words.push(' ');
                 }
-                for sentence in text.sentences() {
+                let mut sentences = text.sentences();
+                // The sooner the first words are ready, the sooner it speaks.
+                if first && !sentences.is_empty() {
+                    first = false;
+                    sentences.splice(..1, sentences[0].clone().opening());
+                }
+                for sentence in sentences {
                     let clip = self.tts.synthesize(&sentence, voice).await?;
                     if ready.send(clip).await.is_err() {
                         // Playback failed, and its error is the one worth reporting.
@@ -95,6 +110,12 @@ impl Voice {
         let play = async move {
             let mut spoke = false;
             while let Some(clip) = queue.recv().await {
+                // The sender is part of the voice, so it is always there.
+                let _ = self
+                    .yielding
+                    .subscribe()
+                    .wait_for(|yielding| !yielding)
+                    .await;
                 self.output.play(clip).await?;
                 spoke = true;
             }
@@ -178,6 +199,7 @@ mod tests {
             }),
             voices: HashMap::from([(Language::Portuguese, VoiceId("pm_alex".to_owned()))]),
             said: Mutex::default(),
+            yielding: watch::Sender::default(),
         };
         (voice, log)
     }

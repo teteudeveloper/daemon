@@ -21,9 +21,10 @@ use super::capture::Capture;
 use crate::{control::ControlRequest, voice::Voice};
 
 /// Why the assistant should stop what it is doing.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(super) enum Interruption {
-    Called(Called),
+    /// With what was said, if the person already stopped.
+    Called(Called, Option<AudioClip>),
     /// Closed, such as by a click.
     Closed,
 }
@@ -69,7 +70,7 @@ impl Ears<'_> {
                             ControlCommand::Mute | ControlCommand::Toggle if !muted => {
                                 self.capture.mute();
                                 *self.overlap = None;
-                                self.voice.output.duck(false);
+                                self.voice.give_way(false);
                             }
                             ControlCommand::Unmute
                             | ControlCommand::Toggle
@@ -90,13 +91,14 @@ impl Ears<'_> {
                 // Whoever runs the service finds out that listening ended.
                 return std::future::pending().await;
             };
+            let paused = matches!(event, SpeechEvent::Paused { .. });
             let (id, clip, last) = match event {
                 // It was already on its way when the microphone was turned off.
                 SpeechEvent::Started { .. } if self.capture.is_muted() => continue,
                 SpeechEvent::Started { id, at } => {
                     *self.overlap = Some(Called { id, at });
                     // Makes the name easier to hear.
-                    self.voice.output.duck(true);
+                    self.voice.give_way(true);
                     continue;
                 }
                 SpeechEvent::Glimpse { id, clip } | SpeechEvent::Paused { id, clip } => {
@@ -105,7 +107,7 @@ impl Ears<'_> {
                 SpeechEvent::Opening { id, clip, .. } => (id, clip, true),
                 SpeechEvent::Finished { .. } | SpeechEvent::Dropped { .. } => {
                     *self.overlap = None;
-                    self.voice.output.duck(false);
+                    self.voice.give_way(false);
                     continue;
                 }
             };
@@ -113,11 +115,14 @@ impl Ears<'_> {
                 continue;
             };
             if self.is_called(&clip).await {
-                return Interruption::Called(found);
+                return Interruption::Called(found, paused.then_some(clip));
+            }
+            // Only a reaction, or its own echo.
+            if paused || last {
+                self.voice.give_way(false);
             }
             if last {
                 self.capture.discard(id);
-                self.voice.output.duck(false);
                 *self.overlap = None;
             }
         }
@@ -153,9 +158,14 @@ struct Quiet<'a>(&'a Voice);
 
 impl Drop for Quiet<'_> {
     fn drop(&mut self) {
-        self.0.output.duck(false);
+        self.0.give_way(false);
     }
 }
+
+/// How people cut in.
+const OBJECTIONS: &[&str] = &[
+    "espera", "pera", "perai", "calma", "nao", "mas", "ei", "escuta", "olha",
+];
 
 /// Whether someone wants to talk, instead of just reacting to what they hear.
 pub(super) fn takes_the_floor(heard: &str, saying: &str) -> bool {
@@ -170,7 +180,16 @@ pub(super) fn takes_the_floor(heard: &str, saying: &str) -> bool {
     if saying.trim().is_empty() {
         return true;
     }
-    let words = fold(heard).split(' ').filter(|word| word.len() > 1).count();
+    let folded = fold(heard);
+    let mut words = folded.split(' ');
+    if words
+        .next()
+        .is_some_and(|first| OBJECTIONS.contains(&first))
+        && !is_echo(heard, saying)
+    {
+        return !fold(saying).contains(&folded);
+    }
+    let words = folded.split(' ').filter(|word| word.len() > 1).count();
     words >= 3 && !is_echo(heard, saying)
 }
 
@@ -195,6 +214,8 @@ mod tests {
         for heard in [
             "para",
             "chega",
+            "espera aí",
+            "não, Natal",
             "não, eu quero saber de Natal",
             "espera um pouco aí",
         ] {

@@ -10,6 +10,8 @@ pub struct Context<'a> {
     /// Without the time: any change makes the model read everything again, and
     /// the exact time comes from a tool.
     pub date: &'a str,
+    /// Whether it can search the web.
+    pub online: bool,
     pub background: &'a Background,
 }
 
@@ -24,6 +26,11 @@ pub struct Background {
 
 /// The model has little room, and the conversation needs most of it.
 const MAX_PROFILE: usize = 3_000;
+
+const ONLINE: &str = "- Para o que é recente ou muda (notícias, preços, cotações, esportes, versões, lançamentos, cargos) e para fatos de que você não tem certeza, use web_search antes de responder. Para o tempo, use weather. Nunca responda essas coisas de memória.
+- Com os resultados, responda direto o que ele perguntou, com o número, o nome ou a data. Prefira o mais recente. Se eles não responderem, diga que não encontrou.
+- Na pesquisa, escreva só o assunto: nunca o nome dele nem dados pessoais.";
+const OFFLINE: &str = "- Você não acessa a internet: não ofereça pesquisar.";
 
 fn or_unknown(text: &str) -> &str {
     if text.is_empty() {
@@ -47,6 +54,10 @@ pub fn system(context: &Context<'_>) -> String {
         ("{{nome}}", context.name),
         ("{{tratamento}}", context.user),
         ("{{idioma_resposta}}", context.language),
+        (
+            "{{internet}}",
+            if context.online { ONLINE } else { OFFLINE },
+        ),
         ("{{data}}", context.date),
         ("{{computador}}", or_unknown(background.computer.trim())),
         ("{{programas}}", or_unknown(&programs)),
@@ -69,6 +80,7 @@ mod tests {
             user: "senhora Ana",
             language: "português do Brasil",
             date: "Hoje é sexta-feira",
+            online: true,
             background: &Background {
                 profile: "Médica, usa {{nome}}.".to_owned(),
                 computer: "- Modelo: X".to_owned(),
@@ -77,6 +89,7 @@ mod tests {
         });
         assert!(text.contains("Jarvis") && text.contains("senhora Ana"));
         assert!(text.contains("Spotify, Steam") && text.contains("- Modelo: X"));
+        assert!(text.contains("web_search"));
         // The profile is kept as written.
         assert_eq!(text.matches("{{").count(), 1, "{text}");
     }

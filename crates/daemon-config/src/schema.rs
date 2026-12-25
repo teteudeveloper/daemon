@@ -14,6 +14,7 @@ pub struct Config {
     pub stt: Stt,
     pub tts: Tts,
     pub llm: Llm,
+    pub web: Web,
     pub security: Security,
     pub indicator: Indicator,
     pub memory: Memory,
@@ -26,7 +27,8 @@ pub struct Assistant {
     pub aliases: Vec<String>,
     pub address_user_as: String,
     pub default_language: String,
-    /// The silence that means that the person has finished talking.
+    /// The longest silence in the middle of a sentence. The ones that sound
+    /// complete are answered much sooner.
     pub answer_after_seconds: f64,
     pub follow_up_seconds: u64,
 }
@@ -63,6 +65,12 @@ pub struct Llm {
     pub endpoint: String,
     pub model: String,
     pub max_tool_calls: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Web {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

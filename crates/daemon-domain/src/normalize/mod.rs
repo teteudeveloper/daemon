@@ -44,6 +44,28 @@ impl SpeakableText {
             .map(|sentence| Self(sentence.to_owned()))
             .collect()
     }
+
+    /// Splits a long sentence at its first natural pause, so that its beginning
+    /// can be heard while the rest is prepared.
+    pub fn opening(self) -> Vec<Self> {
+        const LONG: usize = 60;
+        const SHORTEST: usize = 15;
+        const LONGEST: usize = 60;
+        if self.0.chars().count() <= LONG {
+            return vec![self];
+        }
+        let pause = self.0.match_indices([',', ';', ':']).find(|(at, _)| {
+            (SHORTEST..=LONGEST).contains(&self.0[..*at].chars().count())
+                && self.0[at + 1..].starts_with(' ')
+        });
+        match pause {
+            Some((at, _)) => {
+                let (start, rest) = self.0.split_at(at + 1);
+                vec![Self(start.to_owned()), Self(rest.trim().to_owned())]
+            }
+            None => vec![self],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -353,6 +375,23 @@ mod tests {
             .normalize_in("São 14:30.", &Language::Portuguese)
             .unwrap();
         assert_eq!(text.as_str(), "São duas e meia da tarde.");
+    }
+
+    #[test]
+    fn long_sentences_open_at_their_first_pause() {
+        let open = |text: &str| -> Vec<String> {
+            let text = Normalizer::default().normalize(text).unwrap();
+            text.opening().into_iter().map(|part| part.0).collect()
+        };
+        assert_eq!(
+            open("Bom, o clima de Gramado em julho é frio e seco, com noites perto de zero."),
+            [
+                "Bom, o clima de Gramado em julho é frio e seco,",
+                "com noites perto de zero."
+            ]
+        );
+        assert_eq!(open("São três da tarde, senhor.").len(), 1);
+        assert_eq!(open(&"palavra ".repeat(12)).len(), 1);
     }
 
     #[test]

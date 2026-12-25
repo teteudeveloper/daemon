@@ -57,6 +57,12 @@ impl Capture {
         self.input.set_patience(patience);
     }
 
+    /// Ends an utterance after a given silence, from wherever its words are read.
+    pub fn conclusion(&self, id: UtteranceId) -> impl FnOnce(Duration) + Send + use<> {
+        let input = Arc::clone(&self.input);
+        move |after| input.conclude(id, after)
+    }
+
     pub fn discard(&self, id: UtteranceId) {
         self.input.discard(id);
     }

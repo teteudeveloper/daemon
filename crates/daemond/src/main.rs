@@ -198,6 +198,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         model: Arc::new(engines::model(&config)?),
         memory: Arc::new(SqliteMemory::new(paths.memory_file())),
         tools: engines::tools(
+            &config,
             &engines::boundaries(&config, paths),
             &engines::sandbox(&config, paths),
         ),

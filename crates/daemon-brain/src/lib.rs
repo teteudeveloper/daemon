@@ -4,12 +4,14 @@ pub mod agent;
 mod claims;
 pub mod commands;
 pub mod controls;
+pub mod ending;
 pub mod history;
 pub mod noise;
 mod numbers;
 mod ollama;
 pub mod prompt;
 pub mod remember;
+pub mod research;
 mod schema;
 mod sentences;
 

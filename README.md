@@ -1,6 +1,6 @@
 # Daemon
 
-Assistente pessoal por voz para Linux. Ele ouve, entende, age e responde no próprio computador: áudio, transcrições e memórias não saem dele.
+Assistente pessoal por voz para Linux. Ele ouve, entende, age e responde no próprio computador: áudio e memórias não saem dele. Só as pesquisas usam a internet, e levam apenas a pergunta.
 
 ## Instalar
 
@@ -32,7 +32,9 @@ Com o microfone ligado, é só falar. Não precisa chamar pelo nome:
 - "Desliga o microfone."
 - "Pode encerrar." fecha o Daemon.
 
-Ele espera 3 segundos de silêncio antes de responder, então dá para fazer pausas no meio de uma fala longa. Se você voltar a falar antes de a resposta começar, ele junta tudo em um pedido só. Para mudar a espera, use `answer_after_seconds` em `[assistant]`.
+Ele percebe pelas palavras se você terminou. Um pedido completo é respondido logo; uma frase que ficou no ar ("eu queria saber se...") espera até 3 segundos, ajustáveis em `answer_after_seconds`, em `[assistant]`. Se você voltar a falar antes de a resposta começar, ele junta tudo em um pedido só.
+
+Para o que é recente, como notícias, cotações, esportes, versões e previsão do tempo, ele pesquisa sozinho. "Pesquisa sobre..." também funciona. Para desligar, use `enabled = false` em `[web]`.
 
 Como tudo o que é dito vira pedido, desligue o microfone em chamadas ou com a TV ligada. Para ele só atender quando ouvir o nome, use `name_required = true` em `[wake]`.
 

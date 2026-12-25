@@ -23,7 +23,7 @@ use daemon_domain::{
 };
 use daemon_memory::SqliteMemory;
 use daemon_speech::Whisper;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::{
     engines,
@@ -117,6 +117,7 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
             output: Arc::new(Nothing),
             voices: HashMap::from([(Language::Portuguese, VoiceId(String::new()))]),
             said: Mutex::default(),
+            yielding: watch::Sender::default(),
         },
         stt: Arc::new(Nothing),
         input: Arc::new(Nothing),
@@ -124,6 +125,7 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         model: Arc::new(engines::model(&config)?),
         memory: Arc::new(SqliteMemory::new(paths.memory_file())),
         tools: engines::tools(
+            &config,
             &engines::boundaries(&config, &paths),
             &engines::sandbox(&config, &paths),
         ),

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use daemon_actions::{
     Boundaries, CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile,
     OpenApplication, OpenFile, Power, RemovePackage, RenameFile, RunCommand, RunFile, RunShell,
-    Sandbox, SystemInfo, SystemRunner, TrashFile, Volume, describe_computer,
+    Sandbox, SystemInfo, SystemRunner, TrashFile, Volume, Weather, WebSearch, describe_computer,
     installed_applications,
 };
 use daemon_audio::Speaker;
@@ -20,6 +20,7 @@ use daemon_domain::{action::Tool, language::Language, normalize::Normalizer, spe
 use daemon_ipc::Corner;
 use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
 use ort::environment::Environment;
+use tokio::sync::watch;
 use tracing::warn;
 
 use crate::voice::Voice;
@@ -70,6 +71,7 @@ pub async fn voice(
         output: Arc::new(Speaker::new()?),
         voices,
         said: Mutex::default(),
+        yielding: watch::Sender::default(),
     })
 }
 
@@ -127,11 +129,11 @@ pub fn background(paths: &XdgPaths) -> Background {
 
 /// Every tool that acts on the system. The ones about the assistant itself
 /// belong to the orchestrator.
-pub fn tools(boundaries: &Boundaries, sandbox: &Sandbox) -> Vec<Arc<dyn Tool>> {
+pub fn tools(config: &Config, boundaries: &Boundaries, sandbox: &Sandbox) -> Vec<Arc<dyn Tool>> {
     let runner = || Arc::clone(&sandbox.runner);
     let boundaries = || boundaries.clone();
     let sandbox = || sandbox.clone();
-    vec![
+    let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(SystemInfo),
         Arc::new(Volume { runner: runner() }),
         Arc::new(Media),
@@ -164,5 +166,15 @@ pub fn tools(boundaries: &Boundaries, sandbox: &Sandbox) -> Vec<Arc<dyn Tool>> {
         Arc::new(RunShell { sandbox: sandbox() }),
         Arc::new(InstallPackage { runner: runner() }),
         Arc::new(RemovePackage { runner: runner() }),
-    ]
+    ];
+    if config.web.enabled {
+        match (WebSearch::new(), Weather::new()) {
+            (Ok(search), Ok(weather)) => {
+                tools.push(Arc::new(search));
+                tools.push(Arc::new(weather));
+            }
+            (Err(error), _) | (_, Err(error)) => warn!(%error, "the web search is not available"),
+        }
+    }
+    tools
 }

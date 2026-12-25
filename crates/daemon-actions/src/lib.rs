@@ -15,6 +15,7 @@ mod runner;
 mod running;
 mod system;
 mod volume;
+mod web;
 
 pub use applications::{CloseApplication, ForceClose, OpenApplication};
 pub use audit::{AuditEntry, AuditError, AuditLog, Stage};
@@ -27,6 +28,7 @@ pub use power::Power;
 pub use runner::{Captured, Runner, SystemRunner};
 pub use system::{SystemInfo, today};
 pub use volume::Volume;
+pub use web::{Weather, WebSearch};
 
 use daemon_domain::action::{Risk, ToolError, ToolOutcome};
 use serde::de::DeserializeOwned;

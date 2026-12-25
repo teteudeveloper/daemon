@@ -88,10 +88,10 @@ static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| {
             "desligad|reiniciad|suspens|bloquead",
         ),
         kind(
-            &["find_file", "system_info"],
-            "verificar|procurar|buscar|checar|consultar|localizar",
-            "verificando|procurando|buscando|checando|consultando|localizando",
-            "procurei|busquei|chequei|consultei",
+            &["find_file", "system_info", "web_search", "weather"],
+            "pesquisar|verificar|procurar|buscar|checar|consultar|localizar",
+            "pesquisando|verificando|procurando|buscando|checando|consultando|localizando",
+            "pesquisei|procurei|busquei|chequei|consultei",
             "verificad|consultad",
         ),
         // Nothing does these yet.

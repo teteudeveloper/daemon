@@ -11,6 +11,7 @@ async-trait.workspace = true
 daemon-domain.workspace = true
 jiff.workspace = true
 regex.workspace = true
+reqwest = { workspace = true, features = ["native-tls"] }
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

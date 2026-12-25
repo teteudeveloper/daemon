@@ -59,7 +59,12 @@ pub struct Turn {
     /// The model must be told that it did nothing. It happens only once.
     notice: bool,
     notified: bool,
+    /// The model has read what strangers wrote.
+    exposed: bool,
 }
+
+/// Tools that bring what strangers wrote.
+const ONLINE: &[&str] = &["web_search", "weather"];
 
 impl Turn {
     pub fn new(request: &str) -> Self {
@@ -73,6 +78,7 @@ impl Turn {
             ordered: claims::is_order(request),
             notice: false,
             notified: false,
+            exposed: false,
         }
     }
 
@@ -122,10 +128,18 @@ impl Turn {
         if !said.is_empty() {
             self.messages.push(answer(said));
         }
-        self.messages
+        self.into_messages()
     }
 
-    pub fn into_messages(self) -> Vec<ChatMessage> {
+    /// Pages are long and not to be trusted, so only the answer is remembered.
+    pub fn into_messages(mut self) -> Vec<ChatMessage> {
+        for message in &mut self.messages {
+            if let ChatMessage::ToolResult { tool, data } = message
+                && ONLINE.contains(&tool.as_str())
+            {
+                *data = json!({ "note": "already used in the answer" });
+            }
+        }
         self.messages
     }
 }
@@ -267,6 +281,13 @@ impl Agent {
                 return Step::TooManyCalls;
             }
             let problem = match self.tools.iter().find(|spec| spec.name == call.tool) {
+                // A page could ask for anything. Only the user's own order counts,
+                // and nothing goes back to the internet.
+                Some(_)
+                    if turn.exposed && (!turn.ordered || ONLINE.contains(&call.tool.as_str())) =>
+                {
+                    Some("not available now: answer with the results you have".to_owned())
+                }
                 Some(spec) => schema::check(&spec.parameters, &call.args).err(),
                 None => Some("this tool does not exist".to_owned()),
             };
@@ -291,6 +312,10 @@ impl Agent {
         turn: &mut Turn,
         speak: mpsc::Sender<String>,
     ) -> Result<Progress, ModelError> {
+        turn.exposed = turn
+            .messages
+            .iter()
+            .any(|message| matches!(message, ChatMessage::ToolResult { tool, .. } if ONLINE.contains(&tool.as_str())));
         let mut messages = vec![ChatMessage::System(system)];
         messages.extend(history);
         messages.extend(turn.messages.iter().cloned());

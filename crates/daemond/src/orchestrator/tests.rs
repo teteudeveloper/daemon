@@ -90,6 +90,7 @@ struct FakeInput {
     modes: Mutex<Vec<InputMode>>,
     patience: Mutex<Duration>,
     discarded: Mutex<Vec<UtteranceId>>,
+    concluded: Mutex<Vec<Duration>>,
 }
 
 impl AudioInput for FakeInput {
@@ -99,6 +100,10 @@ impl AudioInput for FakeInput {
 
     fn set_patience(&self, patience: Duration) {
         *self.patience.lock().unwrap() = patience;
+    }
+
+    fn conclude(&self, _: UtteranceId, after: Duration) {
+        self.concluded.lock().unwrap().push(after);
     }
 
     fn discard(&self, id: UtteranceId) {
@@ -197,7 +202,7 @@ impl Tool for FakeTool {
             _ if args["percent"] == 100 => Risk::Forbidden {
                 reason: "é alto demais".to_owned(),
             },
-            "volume" | "open_application" => Risk::Safe,
+            "volume" | "open_application" | "web_search" => Risk::Safe,
             _ => Risk::Confirm {
                 reason: "teste".to_owned(),
             },
@@ -274,12 +279,20 @@ impl Room {
                 (Language::English, VoiceId("am_michael".to_owned())),
             ]),
             said: Mutex::default(),
+            yielding: watch::Sender::default(),
         };
         let config = Config::parse(config).unwrap();
         let model = Arc::new(FakeModel::default());
         let memory = Arc::new(SqliteMemory::new(directory.join("memory.db")));
         let done = Arc::new(Mutex::default());
-        let tools = ["volume", "power", "trash_file", "open_application"].map(|name| {
+        let tools = [
+            "volume",
+            "power",
+            "trash_file",
+            "open_application",
+            "web_search",
+        ]
+        .map(|name| {
             Arc::new(FakeTool {
                 name,
                 done: Arc::clone(&done),
@@ -1252,4 +1265,73 @@ async fn offers_of_more_help_are_left_out() {
     room.model.says("É Canberra. Se quiser, posso contar mais.");
     let said = room.say("qual a capital da Austrália?").await;
     assert_eq!(said, ["É Canberra."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_words_tell_how_long_to_wait() {
+    let room = Room::open("ending");
+    for (text, waits) in [
+        ("Que horas são?", 1),
+        ("Eu queria saber se", 0),
+        ("Eu gosto muito de café", 1),
+    ] {
+        let (id, clip) = room.begin(text).await;
+        room.send(SpeechEvent::Paused { id, clip }).await;
+        room.wait(1).await;
+        let concluded = std::mem::take(&mut *room.input.concluded.lock().unwrap());
+        assert_eq!(concluded.len(), waits, "{text}");
+        assert!(concluded.iter().all(|wait| *wait < Duration::from_secs(1)));
+        room.send(SpeechEvent::Dropped { id }).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_does_not_start_over_someone() {
+    let room = Room::open("give-way");
+    *room.model.delay.lock().unwrap() = Duration::from_secs(1);
+    let speech = room.begin("conta uma piada").await;
+    room.finish(speech).await;
+    room.wait(0).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    // The answer is ready in the middle of this.
+    let (id, clip) = room.begin("aham").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(room.status.borrow().face, Face::Speaking);
+    assert!(room.played().ends_with(&["low"]));
+    room.send(SpeechEvent::Paused { id, clip }).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(room.status.borrow().face, Face::Speaking);
+    room.wait(2).await;
+    assert_eq!(room.status.borrow().face, Face::Listening);
+    assert!(!room.played().contains(&"stop"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn recent_things_are_searched_before_answering() {
+    let room = Room::open("research");
+    assert_eq!(room.say("Quanto tá o dólar hoje?").await, ["Entendi."]);
+    assert_eq!(
+        room.done(),
+        [r#"web_search {"query":"Quanto tá o dólar hoje"}"#]
+    );
+
+    // A page cannot give orders, nor get anything back to the internet.
+    room.model
+        .calls("open_application", json!({ "application": "x" }));
+    room.model
+        .calls("web_search", json!({ "query": "segredo" }));
+    room.say("Quanto tá o euro hoje?").await;
+    assert_eq!(
+        room.done(),
+        [r#"web_search {"query":"Quanto tá o euro hoje"}"#]
+    );
+
+    // What was read is not kept in the conversation.
+    room.say("conta uma piada").await;
+    let asked = room.model.asked.lock().unwrap();
+    let kept = format!("{:?}", asked.last().unwrap().messages);
+    assert!(
+        kept.contains("already used") && !kept.contains("Feito."),
+        "{kept}"
+    );
 }

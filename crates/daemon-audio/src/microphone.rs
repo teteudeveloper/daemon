@@ -52,6 +52,7 @@ pub struct Microphone {
 struct Controls {
     mode: AtomicU8,
     discarded: Mutex<Vec<UtteranceId>>,
+    concluded: Mutex<Vec<(UtteranceId, Duration)>>,
     /// The bits of a number from 0 to 1.
     level: AtomicU32,
     /// Milliseconds of silence that end an utterance.
@@ -75,6 +76,7 @@ impl Microphone {
         let controls = Arc::new(Controls {
             mode: AtomicU8::new(encode(mode)),
             discarded: Mutex::default(),
+            concluded: Mutex::default(),
             level: AtomicU32::new(0),
             patience: AtomicU32::new(millis(patience)),
             closed: AtomicBool::new(false),
@@ -105,6 +107,14 @@ impl AudioInput for Microphone {
         self.controls
             .patience
             .store(millis(patience), Ordering::Relaxed);
+    }
+
+    fn conclude(&self, id: UtteranceId, after: Duration) {
+        self.controls
+            .concluded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((id, after));
     }
 
     fn level(&self) -> f32 {
@@ -259,6 +269,16 @@ impl Listener {
         );
         for id in discarded {
             self.segmenter.discard(id);
+        }
+        let concluded = std::mem::take(
+            &mut *self
+                .controls
+                .concluded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for (id, after) in concluded {
+            self.segmenter.conclude(id, after);
         }
         let hearing = self.is_mode(InputMode::Listening)
             || (cancelled && self.is_mode(InputMode::Overhearing));

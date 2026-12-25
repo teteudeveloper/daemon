@@ -10,14 +10,18 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use daemon_actions::{AuditEntry, AuditLog, CloseApplication, OpenApplication, Stage, today};
+use daemon_actions::{
+    AuditEntry, AuditLog, CloseApplication, OpenApplication, Stage, WebSearch, today,
+};
 use daemon_brain::{
     agent::{Agent, Progress, Step, Turn},
     commands,
     controls::{self, Control},
+    ending,
     history::History,
     noise::is_noise,
     prompt::{self, Background},
+    research,
 };
 use daemon_config::{Config, load_pronunciations};
 use daemon_domain::{
@@ -64,8 +68,9 @@ const SECOND_LOOK_TOLERANCE: f64 = 0.1;
 const MAX_UNNAMED: u32 = 3;
 /// "Confirmo" is a single word, so there is no long thought to wait for.
 const REPLY_PATIENCE: Duration = Duration::from_millis(700);
-/// Most pauses are not the end, and transcribing at each one is a waste.
-const DRAFT_DELAY: Duration = Duration::from_secs(1);
+/// Transcribing a long speech again at each pause is a waste.
+const LONG_SPEECH: Duration = Duration::from_secs(12);
+const DRAFT_DELAY: Duration = Duration::from_millis(400);
 /// To find out what a request would do.
 const PREPARATION: Duration = Duration::from_secs(15);
 /// Sentences written ahead of the one being synthesized.
@@ -501,19 +506,30 @@ impl Orchestrator {
             return;
         };
         let accepted = heard.accepted || self.accept(clip.clone()).await;
-        let draft = accepted.then(|| {
-            let (stt, hint) = (Arc::clone(&self.stt), self.hint(SttPass::Full));
-            // Ready before the silence is long enough.
-            let delay = DRAFT_DELAY.min(self.patience() / 3);
-            Draft(tokio::spawn(async move {
-                tokio::time::sleep(delay).await;
-                stt.transcribe(clip, hint).await
-            }))
-        });
+        let draft = accepted.then(|| self.draft(id, clip));
         if let Some(heard) = &mut self.heard {
             heard.rejected = !accepted;
             heard.draft = draft;
         }
+    }
+
+    /// Transcribes what was said until a pause and, from the words, tells the
+    /// microphone how long to wait for more.
+    fn draft(&self, id: UtteranceId, clip: AudioClip) -> Draft {
+        let (stt, hint) = (Arc::clone(&self.stt), self.hint(SttPass::Full));
+        let conclude = self.capture.conclusion(id);
+        // Most pauses of a long speech are not the end.
+        let is_long = clip.duration() > LONG_SPEECH;
+        Draft(tokio::spawn(async move {
+            if is_long {
+                tokio::time::sleep(DRAFT_DELAY).await;
+            }
+            let transcript = stt.transcribe(clip, hint).await?;
+            if let Some(patience) = ending::patience(&transcript.text) {
+                conclude(patience);
+            }
+            Ok(transcript)
+        }))
     }
 
     async fn accept(&mut self, clip: AudioClip) -> bool {
@@ -727,7 +743,12 @@ impl Orchestrator {
                     let (tool, args) = tool_request(command);
                     self.direct(request, tool, args).await;
                 }
-                None => self.converse(Turn::new(request)).await,
+                None => match research::query(request) {
+                    Some(query) if self.agent.offers(WebSearch::NAME) => {
+                        self.look_up(request, &query).await;
+                    }
+                    _ => self.converse(Turn::new(request)).await,
+                },
             },
         }
     }
@@ -751,6 +772,24 @@ impl Orchestrator {
             Attempt::NeedsConfirmation(pending) => {
                 self.ask(pending, Request::Direct(turn)).await;
             }
+        }
+    }
+
+    /// Searches before the model is consulted, which would only ask for it.
+    async fn look_up(&mut self, request: &str, query: &str) {
+        let args = json!({ "query": query });
+        let call = ToolCall {
+            tool: WebSearch::NAME.to_owned(),
+            args: args.clone(),
+        };
+        let mut turn = Turn::with_call(request, call);
+        if let Attempt::Done(report) = self.attempt(WebSearch::NAME, args).await {
+            note(&mut turn, WebSearch::NAME, report.result);
+        }
+        if self.is_interrupted() {
+            self.history.add(turn.close("Interrompido."), now());
+        } else {
+            self.converse(turn).await;
         }
     }
 
@@ -928,6 +967,7 @@ impl Orchestrator {
                 _ => "português do Brasil",
             },
             date: &date,
+            online: self.agent.offers(WebSearch::NAME),
             background: &self.background,
         })
     }
@@ -1357,8 +1397,8 @@ impl Orchestrator {
         info!("interrupted");
         self.capture.set_mode(InputMode::Listening);
         self.overlap = None;
-        let Called { id, at } = match interruption {
-            Interruption::Called(called) => called,
+        let (Called { id, at }, clip) = match interruption {
+            Interruption::Called(called, clip) => (called, clip),
             Interruption::Closed => {
                 self.quitting = true;
                 self.heard = None;
@@ -1374,7 +1414,7 @@ impl Orchestrator {
             interrupts: true,
             overlaps: false,
             rejected: false,
-            draft: None,
+            draft: clip.map(|clip| self.draft(id, clip)),
         });
         self.enter(AssistantState::Listening);
     }

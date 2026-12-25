@@ -1,6 +1,6 @@
 # 0014: Pausas longas e conversa simultânea
 
-**Situação:** aceita em 2026-12-25, a pedido do usuário. Muda a pausa da [decisão 0007](0007-escuta.md) e o clique no microfone da [decisão 0013](0013-conversa-aberta.md).
+**Situação:** aceita em 2026-12-25, a pedido do usuário. A espera fixa de 3 segundos foi trocada na [decisão 0015](0015-resposta-rapida-e-internet.md). Muda a pausa da [decisão 0007](0007-escuta.md) e o clique no microfone da [decisão 0013](0013-conversa-aberta.md).
 
 ## Quando a fala termina
 

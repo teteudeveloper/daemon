@@ -19,14 +19,15 @@ const END_PROBABILITY: f32 = 0.35;
 /// Kept from before the detection, or the first consonant would be lost.
 const PRE_ROLL: usize = frames(300);
 const MIN_SPEECH: usize = frames(200);
-/// Longer than the gaps between words, so that most pauses are the end.
-const PAUSE: usize = frames(300);
+/// Longer than most gaps between words. The words said until then tell whether
+/// it is the end.
+const PAUSE: usize = frames(200);
 /// After something that did not matter, listens again this soon.
 const REST: usize = frames(700);
 /// Silence kept at the end. More than this makes the transcriber invent words.
 const TAIL: usize = frames(600);
-/// Long enough for "Daemon" and a word or two.
-const GLIMPSE: usize = frames(1_200);
+/// Long enough for "não, espera", and for "Daemon" and a word or two.
+const GLIMPSES: [usize; 2] = [frames(700), frames(1_200)];
 /// Long enough for "ô meu querido Daemon", short enough to answer quickly.
 const OPENING: usize = frames(2_500);
 /// Enough to explain something at length.
@@ -58,6 +59,8 @@ struct Utterance {
     opened: bool,
     /// Silent since the last reported pause.
     paused: bool,
+    /// The silence that ends it, when its words tell that it is complete.
+    enough: Option<usize>,
 }
 
 impl Segmenter {
@@ -75,10 +78,17 @@ impl Segmenter {
     }
 
     pub fn set_patience(&mut self, patience: Duration) {
-        let millis =
-            usize::try_from(patience.as_millis()).unwrap_or(usize::MAX / SAMPLE_RATE as usize);
-        // The pause must be noticed before the end.
-        self.patience = frames(millis).max(PAUSE + 1);
+        self.patience = silence(patience);
+    }
+
+    /// The utterance ends after this much silence, unless speech comes back.
+    pub fn conclude(&mut self, id: UtteranceId, after: Duration) {
+        if let Some(utterance) = &mut self.current
+            && utterance.id == id
+            && utterance.paused
+        {
+            utterance.enough = Some(silence(after));
+        }
     }
 
     /// Processes one frame and the probability that it contains speech.
@@ -108,6 +118,9 @@ impl Segmenter {
             utterance.frames += 1;
             utterance.voiced_frames += usize::from(voiced);
             utterance.paused &= !voiced;
+            if voiced {
+                utterance.enough = None;
+            }
         }
         self.advance(&mut events);
         events
@@ -162,6 +175,7 @@ impl Segmenter {
             voiced_frames: 0,
             opened: false,
             paused: false,
+            enough: None,
         });
         SpeechEvent::Started { id, at: now }
     }
@@ -172,7 +186,11 @@ impl Segmenter {
         };
         let id = utterance.id;
         let is_noise = utterance.voiced_frames < MIN_SPEECH;
-        let patience = if is_noise { REST } else { self.patience };
+        let patience = if is_noise {
+            REST
+        } else {
+            utterance.enough.unwrap_or(self.patience)
+        };
         if self.silent_frames >= patience.min(self.patience) || utterance.frames >= MAX_SPEECH {
             self.close(events);
             return;
@@ -181,7 +199,10 @@ impl Segmenter {
             utterance.paused = true;
             events.extend(clip(&utterance.samples).map(|clip| SpeechEvent::Paused { id, clip }));
         }
-        if utterance.frames == GLIMPSE && !utterance.paused {
+        if GLIMPSES.contains(&utterance.frames)
+            && !utterance.paused
+            && utterance.voiced_frames >= MIN_SPEECH
+        {
             events.extend(clip(&utterance.samples).map(|clip| SpeechEvent::Glimpse { id, clip }));
         }
         if !utterance.opened && utterance.frames >= OPENING {
@@ -220,6 +241,13 @@ impl Segmenter {
         }
         events.push(SpeechEvent::Finished { id, clip, settled });
     }
+}
+
+/// In frames. The pause must be noticed before the end.
+fn silence(duration: Duration) -> usize {
+    let millis = usize::try_from(duration.as_millis()).unwrap_or(usize::MAX);
+    let millis = millis.min(usize::MAX / SAMPLE_RATE as usize);
+    frames(millis).max(PAUSE + 1)
 }
 
 /// The sample rate is a constant, so this always yields a clip.
@@ -265,8 +293,11 @@ mod tests {
     #[test]
     fn short_phrases_open_when_they_finish() {
         let events = feed(&mut quick(), &[(1000, false), (800, true), (900, false)]);
-        assert_eq!(kinds(&events), ["started", "paused", "opening", "finished"]);
-        let SpeechEvent::Finished { clip, settled, .. } = &events[3] else {
+        assert_eq!(
+            kinds(&events),
+            ["started", "glimpse", "paused", "opening", "finished"]
+        );
+        let SpeechEvent::Finished { clip, settled, .. } = &events[4] else {
             unreachable!()
         };
         assert!(settled);
@@ -280,7 +311,7 @@ mod tests {
     fn long_phrases_open_before_they_finish() {
         let mut segmenter = quick();
         let events = feed(&mut segmenter, &[(3000, true)]);
-        assert_eq!(kinds(&events), ["started", "glimpse", "opening"]);
+        assert_eq!(kinds(&events), ["started", "glimpse", "glimpse", "opening"]);
         let events = feed(&mut segmenter, &[(400, false), (500, true), (800, false)]);
         assert_eq!(kinds(&events), ["paused", "paused", "finished"]);
     }
@@ -306,8 +337,8 @@ mod tests {
     fn endless_speech_is_cut() {
         let events = feed(&mut quick(), &[(121_000, true)]);
         assert_eq!(
-            kinds(&events)[..4],
-            ["started", "glimpse", "opening", "finished"]
+            kinds(&events)[..5],
+            ["started", "glimpse", "glimpse", "opening", "finished"]
         );
     }
 
@@ -343,7 +374,9 @@ mod tests {
         );
         assert_eq!(
             kinds(&events),
-            ["started", "glimpse", "opening", "paused", "paused"]
+            [
+                "started", "glimpse", "glimpse", "opening", "paused", "paused"
+            ]
         );
         let events = feed(&mut segmenter, &[(200, false)]);
         let [SpeechEvent::Finished { clip, settled, .. }] = events.as_slice() else {
@@ -357,6 +390,28 @@ mod tests {
         // A noise does not hold it for that long.
         let events = feed(&mut segmenter, &[(100, true), (800, false)]);
         assert_eq!(kinds(&events), ["started", "dropped"]);
+    }
+
+    #[test]
+    fn a_complete_sentence_ends_sooner() {
+        let id = UtteranceId(1);
+        let mut segmenter = Segmenter::new(Duration::from_secs(3));
+        feed(&mut segmenter, &[(1000, true), (300, false)]);
+        segmenter.conclude(id, Duration::from_millis(450));
+        assert_eq!(
+            kinds(&feed(&mut segmenter, &[(200, false)])),
+            ["opening", "finished"]
+        );
+
+        // It was not over after all.
+        let id = UtteranceId(2);
+        feed(&mut segmenter, &[(1000, true), (300, false)]);
+        segmenter.conclude(id, Duration::from_millis(450));
+        feed(&mut segmenter, &[(1000, true)]);
+        // Too late to count.
+        segmenter.conclude(id, Duration::from_millis(450));
+        let events = feed(&mut segmenter, &[(1000, false)]);
+        assert!(!kinds(&events).contains(&"finished"));
     }
 
     #[test]

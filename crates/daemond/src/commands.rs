@@ -98,6 +98,7 @@ mod tests {
     #[test]
     fn tools_understand_the_commands() {
         let tools = crate::engines::tools(
+            &daemon_config::Config::parse("").unwrap(),
             &Boundaries::new(&[], &[], &PathBuf::from("/nonexistent")),
             &Sandbox {
                 runner: Arc::new(SystemRunner),
