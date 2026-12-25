@@ -4,7 +4,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -258,6 +258,8 @@ pub async fn test_wake(config: &Config) -> Result<()> {
         paths.models_dir().join("silero/silero_vad.onnx"),
         paths.runtime_dir(),
         InputMode::Listening,
+        // Only the name matters here.
+        Duration::from_millis(700),
     )?;
     println!("Pode falar. Ctrl+C encerra.");
     let (mut called, mut total) = (0, 0);

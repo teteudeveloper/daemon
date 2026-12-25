@@ -48,12 +48,12 @@ microfone ─► buffer circular ─► Silero ─► começo da fala ─► Whi
                                                                                    └─ com o nome ─► fala inteira ─► Whisper principal (GPU) ─► pedido
 ```
 
-- A transcrição começa já na primeira pausa e é refeita se a pessoa continuar falando.
+- A fala termina depois de `assistant.answer_after_seconds` de silêncio. A transcrição começa antes, em uma pausa de cerca de 1 segundo, e é refeita se a pessoa continuar falando. As regras estão na [decisão 0014](decisions/0014-pausas-e-conversa-simultanea.md).
 - Por padrão, o nome não é exigido: tudo o que é dito é um pedido, menos ruídos e interjeições. Com `wake.name_required = true`, vale o caminho acima, e só uma continuação ou confirmação dispensa o nome.
 - Nada muda nas ações arriscadas: elas continuam exigindo "confirmo". As regras estão na [decisão 0013](decisions/0013-conversa-aberta.md).
 - Enquanto o Daemon fala ou pensa, o microfone passa pelo cancelamento de eco do PipeWire, e o nome interrompe a resposta. As regras estão na [decisão 0011](decisions/0011-comando-livre-e-interrupcao.md).
 - Sem placa de vídeo dedicada, o modelo principal roda no processador, bem mais devagar.
-- `daemond mute` libera o microfone e `daemond unmute` volta a ouvir, por um socket só do usuário. "Para de ouvir" faz o mesmo que `mute`.
+- `daemond mute` libera o microfone, sem calar uma resposta em andamento, e `daemond unmute` volta a ouvir, por um socket só do usuário. "Para de ouvir" faz o mesmo que `mute`.
 
 ## Caminho de um pedido
 

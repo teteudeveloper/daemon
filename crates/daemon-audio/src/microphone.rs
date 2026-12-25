@@ -54,6 +54,8 @@ struct Controls {
     discarded: Mutex<Vec<UtteranceId>>,
     /// The bits of a number from 0 to 1.
     level: AtomicU32,
+    /// Milliseconds of silence that end an utterance.
+    patience: AtomicU32,
     closed: AtomicBool,
 }
 
@@ -66,6 +68,7 @@ impl Microphone {
         vad_model: PathBuf,
         runtime: PathBuf,
         mode: InputMode,
+        patience: Duration,
     ) -> Result<(Self, mpsc::Receiver<SpeechEvent>), AudioError> {
         let detector = VoiceDetector::load(&environment, &vad_model)?;
         let (events, receiver) = mpsc::channel(QUEUE);
@@ -73,12 +76,13 @@ impl Microphone {
             mode: AtomicU8::new(encode(mode)),
             discarded: Mutex::default(),
             level: AtomicU32::new(0),
+            patience: AtomicU32::new(millis(patience)),
             closed: AtomicBool::new(false),
         });
         let listener = Listener {
             controls: Arc::clone(&controls),
             detector,
-            segmenter: Segmenter::default(),
+            segmenter: Segmenter::new(patience),
             events,
             runtime,
             overheard: None,
@@ -95,6 +99,12 @@ impl Microphone {
 impl AudioInput for Microphone {
     fn set_mode(&self, mode: InputMode) {
         self.controls.mode.store(encode(mode), Ordering::Release);
+    }
+
+    fn set_patience(&self, patience: Duration) {
+        self.controls
+            .patience
+            .store(millis(patience), Ordering::Relaxed);
     }
 
     fn level(&self) -> f32 {
@@ -114,6 +124,10 @@ impl Drop for Microphone {
     fn drop(&mut self) {
         self.controls.closed.store(true, Ordering::Release);
     }
+}
+
+fn millis(duration: Duration) -> u32 {
+    u32::try_from(duration.as_millis()).unwrap_or(u32::MAX)
 }
 
 fn encode(mode: InputMode) -> u8 {
@@ -147,9 +161,13 @@ impl Listener {
         while !self.controls.closed.load(Ordering::Acquire) {
             if self.is_mode(InputMode::Released) {
                 input = None;
-                if self.reset().is_err() {
-                    return;
+                // The person turned it off after talking, not to be ignored.
+                for event in self.segmenter.finish() {
+                    if self.send(event).is_err() {
+                        return;
+                    }
                 }
+                self.detector.reset();
                 thread::sleep(POLL);
                 continue;
             }
@@ -251,6 +269,9 @@ impl Listener {
             let level = loudness(frame).to_bits();
             self.controls.level.store(level, Ordering::Relaxed);
         }
+        let patience = self.controls.patience.load(Ordering::Relaxed);
+        self.segmenter
+            .set_patience(Duration::from_millis(patience.into()));
         for frame in frames {
             let probability = match self.detector.probability(frame) {
                 Ok(probability) => probability,

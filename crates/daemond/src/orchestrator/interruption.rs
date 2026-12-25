@@ -8,7 +8,7 @@ use daemon_brain::{
 };
 use daemon_domain::{
     audio::AudioClip,
-    listening::{AudioInput, SpeechEvent, UtteranceId},
+    listening::{InputMode, SpeechEvent, UtteranceId},
     speech::{SpeechToText, SttHint, SttPass},
     text::fold,
     wake::WakeMatcher,
@@ -17,14 +17,15 @@ use daemon_ipc::ControlCommand;
 use tokio::sync::mpsc;
 use tracing::warn;
 
+use super::capture::Capture;
 use crate::{control::ControlRequest, voice::Voice};
 
 /// Why the assistant should stop what it is doing.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Interruption {
     Called(Called),
-    /// Turned off, such as by a click.
-    Control(ControlCommand),
+    /// Closed, such as by a click.
+    Closed,
 }
 
 /// Someone called the assistant, and has not necessarily finished.
@@ -38,7 +39,9 @@ pub(super) struct Called {
 pub(super) struct Ears<'a> {
     pub events: &'a mut mpsc::Receiver<SpeechEvent>,
     pub stt: &'a dyn SpeechToText,
-    pub input: &'a dyn AudioInput,
+    pub capture: &'a Capture,
+    /// The speech in progress, which may outlast this.
+    pub overlap: &'a mut Option<Called>,
     pub controls: &'a mut mpsc::Receiver<ControlRequest>,
     /// Whoever talks to it does not need to say its name.
     pub open: bool,
@@ -52,7 +55,6 @@ impl Ears<'_> {
     pub async fn interruption(self) -> Interruption {
         // The volume cannot stay low when this is given up.
         let _volume = Quiet(self.voice);
-        let mut current: Option<Called> = None;
         loop {
             let event = tokio::select! {
                 biased;
@@ -60,13 +62,25 @@ impl Ears<'_> {
                     Some((command, done)) => {
                         // Whoever asked does not wait for the rest.
                         let _ = done.send(());
+                        let muted = self.capture.is_muted();
                         match command {
-                            ControlCommand::Mute | ControlCommand::Toggle | ControlCommand::Quit => {
-                                return Interruption::Control(command);
+                            ControlCommand::Quit => return Interruption::Closed,
+                            // Stops hearing, and not what it is doing.
+                            ControlCommand::Mute | ControlCommand::Toggle if !muted => {
+                                self.capture.mute();
+                                *self.overlap = None;
+                                self.voice.output.duck(false);
                             }
-                            // It is already listening and speaking.
-                            ControlCommand::Unmute | ControlCommand::Greet => continue,
+                            ControlCommand::Unmute
+                            | ControlCommand::Toggle
+                            | ControlCommand::Greet
+                                if muted =>
+                            {
+                                self.capture.unmute(InputMode::Overhearing);
+                            }
+                            _ => {}
                         }
+                        continue;
                     }
                     None => return std::future::pending().await,
                 },
@@ -77,8 +91,10 @@ impl Ears<'_> {
                 return std::future::pending().await;
             };
             let (id, clip, last) = match event {
+                // It was already on its way when the microphone was turned off.
+                SpeechEvent::Started { .. } if self.capture.is_muted() => continue,
                 SpeechEvent::Started { id, at } => {
-                    current = Some(Called { id, at });
+                    *self.overlap = Some(Called { id, at });
                     // Makes the name easier to hear.
                     self.voice.output.duck(true);
                     continue;
@@ -88,21 +104,21 @@ impl Ears<'_> {
                 }
                 SpeechEvent::Opening { id, clip, .. } => (id, clip, true),
                 SpeechEvent::Finished { .. } | SpeechEvent::Dropped { .. } => {
-                    current = None;
+                    *self.overlap = None;
                     self.voice.output.duck(false);
                     continue;
                 }
             };
-            let Some(found) = current.filter(|current| current.id == id) else {
+            let Some(found) = self.overlap.filter(|current| current.id == id) else {
                 continue;
             };
             if self.is_called(&clip).await {
                 return Interruption::Called(found);
             }
             if last {
-                self.input.discard(id);
+                self.capture.discard(id);
                 self.voice.output.duck(false);
-                current = None;
+                *self.overlap = None;
             }
         }
     }
@@ -142,13 +158,17 @@ impl Drop for Quiet<'_> {
 }
 
 /// Whether someone wants to talk, instead of just reacting to what they hear.
-fn takes_the_floor(heard: &str, saying: &str) -> bool {
+pub(super) fn takes_the_floor(heard: &str, saying: &str) -> bool {
     // "Tá bom" stops it after the name, but alone it is only a reaction.
     if is_noise(heard, false) {
         return false;
     }
     if controls::recognize(heard) == Some(Control::Stop) {
         return !fold(saying).split(' ').any(|word| word == fold(heard));
+    }
+    // While it is still thinking, there is no answer to react to.
+    if saying.trim().is_empty() {
+        return true;
     }
     let words = fold(heard).split(' ').filter(|word| word.len() > 1).count();
     words >= 3 && !is_echo(heard, saying)
@@ -189,6 +209,12 @@ mod tests {
         ] {
             assert!(!takes_the_floor(heard, saying), "{heard}");
         }
+    }
+
+    #[test]
+    fn anything_said_in_the_silence_counts() {
+        assert!(takes_the_floor("de Natal", ""));
+        assert!(!takes_the_floor("aham", ""));
     }
 
     #[test]

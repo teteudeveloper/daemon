@@ -88,12 +88,17 @@ impl AudioOutput for FakeOutput {
 #[derive(Default)]
 struct FakeInput {
     modes: Mutex<Vec<InputMode>>,
+    patience: Mutex<Duration>,
     discarded: Mutex<Vec<UtteranceId>>,
 }
 
 impl AudioInput for FakeInput {
     fn set_mode(&self, mode: InputMode) {
         self.modes.lock().unwrap().push(mode);
+    }
+
+    fn set_patience(&self, patience: Duration) {
+        *self.patience.lock().unwrap() = patience;
     }
 
     fn discard(&self, id: UtteranceId) {
@@ -107,6 +112,8 @@ struct FakeModel {
     script: Mutex<VecDeque<Vec<ModelEvent>>>,
     asked: Mutex<Vec<ModelRequest>>,
     offline: Mutex<bool>,
+    /// How long it thinks before answering.
+    delay: Mutex<Duration>,
 }
 
 impl FakeModel {
@@ -139,6 +146,8 @@ impl LanguageModel for FakeModel {
             return Err(ModelError::Unavailable("teste".to_owned()));
         }
         self.asked.lock().unwrap().push(request);
+        let delay = *self.delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
         let events = self.script.lock().unwrap().pop_front().unwrap_or_else(|| {
             vec![
                 ModelEvent::TextDelta("Entendi.".to_owned()),
@@ -755,7 +764,7 @@ async fn the_transcription_starts_at_the_pause() {
             clip: clip.clone(),
         })
         .await;
-        room.wait(1).await;
+        room.wait(2).await;
         assert_eq!(transcribed() - before, 1);
         room.send(SpeechEvent::Opening {
             id,
@@ -1073,25 +1082,124 @@ async fn whoever_takes_the_floor_is_heard() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_click_silences_it_in_the_middle_of_a_sentence() {
+async fn a_click_only_stops_the_hearing() {
     let room = Room::open("click");
-    room.long_answer().await;
-    room.control(ControlCommand::Toggle).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(room.played().contains(&"stop"));
-    assert_eq!(room.status.borrow().face, Face::Muted);
+    let status = || *room.status.borrow();
     let last_mode = || *room.input.modes.lock().unwrap().last().unwrap();
-    assert_eq!(last_mode(), InputMode::Released);
     let muted = room.config_file.with_file_name("muted");
+    room.long_answer().await;
+    // Not even who was talking at that moment interrupts.
+    let speech = room.begin("espera, coloca o volume em 30").await;
+    room.control(ControlCommand::Toggle).await;
+    room.finish(speech).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!((status().face, status().muted), (Face::Speaking, true));
+    assert_eq!(last_mode(), InputMode::Released);
     assert!(muted.exists());
-    room.wait(20).await;
+
+    let said = room.wait(20).await;
+    assert_eq!(said.last().unwrap(), "Última frase.");
+    assert!(!room.played().contains(&"stop") && room.done().is_empty());
+    assert_eq!(status().face, Face::Muted);
+    assert_eq!(last_mode(), InputMode::Released);
     assert!(room.say("conta uma piada").await.is_empty());
 
     // Coming back says nothing.
     room.control(ControlCommand::Toggle).await;
     assert!(room.wait(3).await.is_empty() && !muted.exists());
+    assert_eq!((status().face, status().muted), (Face::Idle, false));
     assert_eq!(last_mode(), InputMode::Listening);
     assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_microphone_can_come_back_during_the_answer() {
+    let room = Room::open("click-twice");
+    room.long_answer().await;
+    room.control(ControlCommand::Toggle).await;
+    room.control(ControlCommand::Toggle).await;
+    let last_mode = || *room.input.modes.lock().unwrap().last().unwrap();
+    assert_eq!(last_mode(), InputMode::Overhearing);
+    room.say("espera, coloca o volume em 30").await;
+    assert!(room.played().contains(&"stop"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_asked_before_the_click_is_answered() {
+    let room = Room::open("click-after-asking");
+    let speech = room.begin("conta uma piada").await;
+    let (id, clip) = speech.clone();
+    room.send(SpeechEvent::Paused { id, clip }).await;
+    room.control(ControlCommand::Mute).await;
+    // The microphone delivers what it had when it is released.
+    room.finish(speech).await;
+    assert_eq!(room.wait(6).await, ["Entendi."]);
+    assert_eq!(room.status.borrow().face, Face::Muted);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_question_expires_without_the_microphone() {
+    let room = Room::open("click-question");
+    room.say("desliga o computador").await;
+    room.control(ControlCommand::Mute).await;
+    assert_eq!(room.status.borrow().face, Face::Confirming);
+    let said = room.wait(20).await.join(" ");
+    assert!(said.contains("Não ouvi a confirmação"), "{said}");
+    assert_eq!(room.status.borrow().face, Face::Muted);
+    assert!(room.done().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_goes_on_talking_completes_the_request() {
+    let room = Room::open("goes-on");
+    *room.model.delay.lock().unwrap() = Duration::from_secs(2);
+    for (more, expected) in [
+        ("em Natal", "quero viajar em julho em Natal"),
+        // Only a reaction, so nothing changes.
+        ("aham", "quero viajar em julho"),
+    ] {
+        let speech = room.begin("quero viajar em julho").await;
+        room.finish(speech).await;
+        room.wait(1).await;
+        assert_eq!(room.say(more).await, ["Entendi."]);
+        let asked = std::mem::take(&mut *room.model.asked.lock().unwrap());
+        assert_eq!(
+            asked.last().unwrap().messages.last(),
+            Some(&ChatMessage::User(expected.to_owned()))
+        );
+        room.wait(20).await;
+    }
+    // Giving up is not completing.
+    let speech = room.begin("quero viajar em julho").await;
+    room.finish(speech).await;
+    room.wait(1).await;
+    assert!(room.say("para").await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn talking_over_the_last_words_is_heard() {
+    let room = Room::open("overlap");
+    for (text, answers) in [("e quanto custa a passagem", 1), ("frase", 0)] {
+        let speech = room.begin("conta uma piada").await;
+        room.finish(speech).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let speech = room.begin(text).await;
+        // By now the answer is over.
+        assert_eq!(room.wait(2).await, ["Entendi."]);
+        room.finish(speech).await;
+        assert_eq!(room.wait(6).await.len(), answers, "{text}");
+        room.wait(20).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_waits_longer_for_a_request_than_for_a_confirmation() {
+    let room = Room::open("patience");
+    let patience = || *room.input.patience.lock().unwrap();
+    room.say("desliga o computador").await;
+    assert_eq!(patience(), Duration::from_millis(700));
+    room.say("cancela").await;
+    assert_eq!(patience(), Duration::from_secs(3));
 }
 
 #[tokio::test(start_paused = true)]

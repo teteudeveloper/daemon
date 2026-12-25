@@ -11,7 +11,7 @@ mod rename;
 mod session;
 mod voice;
 
-use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use daemon_actions::AuditLog;
@@ -182,9 +182,10 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     } else {
         InputMode::Listening
     };
+    let patience = Duration::from_secs_f64(config.assistant.answer_after_seconds);
     let vad_model = paths.models_dir().join("silero/silero_vad.onnx");
     let (microphone, events) =
-        Microphone::start(environment, vad_model, paths.runtime_dir(), mode)?;
+        Microphone::start(environment, vad_model, paths.runtime_dir(), mode, patience)?;
 
     let microphone = Arc::new(microphone);
     tokio::spawn(session::meter(Arc::clone(&status), microphone.clone()));

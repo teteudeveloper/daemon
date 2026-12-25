@@ -28,6 +28,7 @@ pub struct Pose {
     pub face: Face,
     /// Something just failed.
     pub failed: bool,
+    pub muted: bool,
     /// How loud the person is talking, from 0 to 1.
     pub level: f32,
     /// From 0, invisible, to 1.
@@ -130,7 +131,7 @@ pub fn draw(pose: &Pose, scale: u32) -> Option<Pixmap> {
     for side in [-1.0, 1.0] {
         canvas.eye(side, CENTER + bob, open, tint, pulse, pose)?;
     }
-    canvas.microphone(pose.face == Face::Muted)?;
+    canvas.microphone(pose.muted)?;
     Some(canvas.pixmap)
 }
 
@@ -302,6 +303,7 @@ mod tests {
         Pose {
             face,
             failed: false,
+            muted: face == Face::Muted,
             level: 0.0,
             presence: 1.0,
             time: Duration::from_secs(1),

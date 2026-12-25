@@ -1,6 +1,6 @@
 # 0013: Conversa aberta e perfil
 
-**Situação:** aceita em 2026-12-24, a pedido do usuário. Muda a exigência do nome e o indicador da [decisão 0012](0012-indicador-e-instalacao.md).
+**Situação:** aceita em 2026-12-24, a pedido do usuário. O clique durante uma resposta mudou na [decisão 0014](0014-pausas-e-conversa-simultanea.md). Muda a exigência do nome e o indicador da [decisão 0012](0012-indicador-e-instalacao.md).
 
 ## Conversa aberta
 

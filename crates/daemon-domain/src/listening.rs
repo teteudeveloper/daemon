@@ -1,6 +1,6 @@
 //! What the microphone reports and how the orchestrator controls it.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::audio::AudioClip;
 
@@ -43,12 +43,16 @@ pub enum InputMode {
     Overhearing,
     /// Audio is thrown away, so the assistant does not hear itself.
     Paused,
-    /// The microphone is given back to the system.
+    /// The microphone is given back to the system. What was being said counts
+    /// as finished.
     Released,
 }
 
 pub trait AudioInput: Send + Sync {
     fn set_mode(&self, mode: InputMode);
+
+    /// How long a silence must be to mean that the person has finished.
+    fn set_patience(&self, _: Duration) {}
 
     /// How loud what it hears is, from 0 to 1.
     fn level(&self) -> f32 {

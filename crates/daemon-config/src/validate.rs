@@ -82,6 +82,11 @@ fn check_assistant(config: &Config, problems: &mut Problems) {
         );
     }
     problems.range(
+        "assistant.answer_after_seconds",
+        assistant.answer_after_seconds,
+        0.5..=10.0,
+    );
+    problems.range(
         "assistant.follow_up_seconds",
         assistant.follow_up_seconds,
         1..=60,

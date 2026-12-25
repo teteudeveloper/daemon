@@ -26,6 +26,8 @@ pub struct Assistant {
     pub aliases: Vec<String>,
     pub address_user_as: String,
     pub default_language: String,
+    /// The silence that means that the person has finished talking.
+    pub answer_after_seconds: f64,
     pub follow_up_seconds: u64,
 }
 

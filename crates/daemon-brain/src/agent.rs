@@ -84,6 +84,11 @@ impl Turn {
         }
     }
 
+    /// Nothing was done about it yet.
+    pub fn is_untouched(&self) -> bool {
+        self.messages.len() == 1 && self.calls.is_empty()
+    }
+
     /// A request that fixed rules already translated into a call.
     pub fn with_call(request: &str, call: ToolCall) -> Self {
         let mut turn = Self::new(request);

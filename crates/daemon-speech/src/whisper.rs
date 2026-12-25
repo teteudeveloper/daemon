@@ -25,6 +25,8 @@ const WAKE_TOKENS: i32 = 64;
 /// unusual name takes about three letters.
 const MAX_VOCABULARY: usize = 550;
 const SAMPLE_RATE: u32 = 16_000;
+/// A little less than what the model reads at once.
+const WINDOW: usize = SAMPLE_RATE as usize * 28;
 const QUEUE: usize = 4;
 /// Whisper refuses audio shorter than one second, so silence completes it.
 const MIN_SAMPLES: usize = SAMPLE_RATE as usize * 11 / 10;
@@ -302,7 +304,8 @@ fn run(
     params.set_language(Some(language.code()));
     params.set_audio_ctx(encoder_positions);
     params.set_no_context(true);
-    params.set_no_timestamps(true);
+    // Longer audio is read in windows, and without them it is cut mid-word.
+    params.set_no_timestamps(samples.len() < WINDOW);
     params.set_suppress_nst(true);
     params.set_print_special(false);
     params.set_print_progress(false);

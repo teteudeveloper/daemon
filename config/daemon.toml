@@ -9,6 +9,7 @@ name = "Daemon"
 aliases = ["deimon", "daimon", "dimon", "demon", "deemon", "damon", "jimon", "jemon", "gmon", "edimon"]
 address_user_as = "senhor Carlos"
 default_language = "pt-BR"               # pt-BR, en, es ou it
+answer_after_seconds = 3.0               # silêncio que indica que você terminou de falar
 follow_up_seconds = 8                    # tempo para continuar sem repetir o nome
 
 [wake]

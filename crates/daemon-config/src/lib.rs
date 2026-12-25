@@ -125,6 +125,9 @@ mod tests {
         .unwrap();
         assert_eq!(config.assistant.name, "Jarvis");
         assert_eq!(config.assistant.follow_up_seconds, 8);
+        assert_eq!(config.assistant.answer_after_seconds, 3.0);
+        let slower = Config::parse("[assistant]\nanswer_after_seconds = 4").unwrap();
+        assert_eq!(slower.assistant.answer_after_seconds, 4.0);
         assert_eq!(config.tts.voices["pt-BR"], "pm_santa");
         assert_eq!(config.tts.voices["en"], "am_michael");
     }
@@ -157,6 +160,10 @@ mod tests {
             (
                 "[assistant]\ndefault_language = \"fr\"",
                 "assistant.default_language",
+            ),
+            (
+                "[assistant]\nanswer_after_seconds = 0",
+                "assistant.answer_after_seconds",
             ),
             (
                 "[assistant]\nfollow_up_seconds = -1",

@@ -74,7 +74,7 @@ fi
 
 cat <<END
 
-Pronto. O Daemon está ouvindo e vai iniciar junto com a sua sessão.
+Pronto. O Daemon está aberto e vai iniciar junto com a sua sessão.
   Abrir:         procure "Daemon" no menu de aplicativos
   Configuração:  $CONFIG/daemon.toml (opcional; veja config/daemon.toml)
   Registros:     journalctl --user -u daemond

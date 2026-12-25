@@ -89,6 +89,8 @@ pub struct Status {
     /// Grows at each failure, which is shown briefly.
     pub errors: u32,
     pub corner: Corner,
+    /// The microphone is off, even if it is still answering.
+    pub muted: bool,
 }
 
 /// Where the service listens, in a session of the user.
@@ -139,11 +141,12 @@ mod tests {
             level: 0.5,
             errors: 2,
             corner: Corner::TopLeft,
+            muted: true,
         };
         let line = serde_json::to_string(&status).unwrap();
         assert_eq!(
             line,
-            r#"{"face":"confirming","level":0.5,"errors":2,"corner":"top-left"}"#
+            r#"{"face":"confirming","level":0.5,"errors":2,"corner":"top-left","muted":true}"#
         );
         assert_eq!(serde_json::from_str::<Status>(&line).unwrap(), status);
     }

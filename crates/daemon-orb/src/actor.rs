@@ -42,7 +42,7 @@ pub fn run() -> Result<()> {
         let pose = actor.pose(latest, now);
         let look = pose.map(|pose| {
             let level = (pose.level * 50.0).round();
-            (pose.face, pose.failed, pose.presence, level)
+            (pose.face, pose.failed, pose.muted, pose.presence, level)
         });
         // What does not move is drawn once, and hidden it costs nothing.
         let still =
@@ -177,6 +177,7 @@ impl Actor {
         (self.presence > 0.0).then_some(Pose {
             face: self.face,
             failed,
+            muted: status.muted,
             level: self.level,
             presence: self.presence,
             time: now - self.appeared,

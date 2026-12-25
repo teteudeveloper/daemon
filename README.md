@@ -32,6 +32,8 @@ Com o microfone ligado, é só falar. Não precisa chamar pelo nome:
 - "Desliga o microfone."
 - "Pode encerrar." fecha o Daemon.
 
+Ele espera 3 segundos de silêncio antes de responder, então dá para fazer pausas no meio de uma fala longa. Se você voltar a falar antes de a resposta começar, ele junta tudo em um pedido só. Para mudar a espera, use `answer_after_seconds` em `[assistant]`.
+
 Como tudo o que é dito vira pedido, desligue o microfone em chamadas ou com a TV ligada. Para ele só atender quando ouvir o nome, use `name_required = true` em `[wake]`.
 
 Ações arriscadas só acontecem depois que você diz "confirmo".
@@ -40,7 +42,7 @@ Ações arriscadas só acontecem depois que você diz "confirmo".
 
 Dois olhos ficam em um canto da tela enquanto o Daemon estiver aberto.
 
-- **Clique:** liga ou desliga o microfone.
+- **Clique:** liga ou desliga o microfone. Uma resposta em andamento continua até o fim; para calá-la, diga "para".
 - **Botão direito:** encerra o Daemon.
 
 | Aparência | Significado |
@@ -51,7 +53,9 @@ Dois olhos ficam em um canto da tela enquanto o Daemon estiver aberto.
 | cianos | falando |
 | âmbar | esperando o seu "confirmo" |
 | vermelhos, por um instante | algo falhou |
-| cinza, fechados, com o microfone em vermelho | microfone desligado |
+| cinza, fechados | microfone desligado, sem nada a responder |
+
+O símbolo do microfone fica vermelho sempre que ele está desligado, mesmo durante uma resposta.
 
 Para um atalho de teclado, associe-o a `~/.local/bin/daemond toggle`.
 

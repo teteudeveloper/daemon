@@ -1,9 +1,9 @@
+mod capture;
 mod interruption;
 mod memories;
 
 use std::{
     collections::HashMap,
-    fs, io,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -45,7 +45,10 @@ use tokio::{
 };
 use tracing::{debug, error, info, warn};
 
-use self::interruption::{Called, Ears, Interruption, is_echo};
+use self::{
+    capture::Capture,
+    interruption::{Called, Ears, Interruption, is_echo, takes_the_floor},
+};
 use crate::{
     commands::request as tool_request, control::ControlRequest, forget::ForgetEverythingTool,
     pronounce::PronounceTool, rename::RenameTool, session, voice::Voice,
@@ -59,6 +62,10 @@ const SECOND_LOOK_TOLERANCE: f64 = 0.1;
 /// Requests accepted in a row without the name. Without a limit, a television
 /// could keep a conversation going by itself.
 const MAX_UNNAMED: u32 = 3;
+/// "Confirmo" is a single word, so there is no long thought to wait for.
+const REPLY_PATIENCE: Duration = Duration::from_millis(700);
+/// Most pauses are not the end, and transcribing at each one is a waste.
+const DRAFT_DELAY: Duration = Duration::from_secs(1);
 /// To find out what a request would do.
 const PREPARATION: Duration = Duration::from_secs(15);
 /// Sentences written ahead of the one being synthesized.
@@ -103,7 +110,7 @@ pub struct Parts {
 pub struct Orchestrator {
     voice: Voice,
     stt: Arc<dyn SpeechToText>,
-    input: Arc<dyn AudioInput>,
+    capture: Capture,
     events: mpsc::Receiver<SpeechEvent>,
     agent: Arc<Agent>,
     history: History,
@@ -136,12 +143,13 @@ pub struct Orchestrator {
     listening_since: Instant,
     unnamed_requests: u32,
     controls: mpsc::Receiver<ControlRequest>,
-    /// Asked for while speaking, which it stopped doing because of that.
-    urgent: Option<ControlCommand>,
+    /// Speech that began while the assistant was busy or speaking.
+    overlap: Option<Called>,
+    /// A request whose answer had not begun when the person went on talking.
+    unanswered: Option<String>,
     background: Background,
     /// See [`SttHint::vocabulary`].
     vocabulary: Arc<str>,
-    muted_file: PathBuf,
     last_title: Option<Instant>,
     quitting: bool,
 }
@@ -154,6 +162,8 @@ struct Heard {
     accepted: bool,
     /// The assistant was speaking or busy.
     interrupts: bool,
+    /// It began during the last words of the assistant.
+    overlaps: bool,
     /// The name was already looked for at the last pause, and was not there.
     rejected: bool,
     /// The transcription started at the last pause, in case it was the end.
@@ -238,7 +248,7 @@ impl Orchestrator {
         Ok(Self {
             voice,
             stt,
-            input,
+            capture: Capture::new(input, Arc::clone(&status), muted_file),
             events,
             tools: tools
                 .into_iter()
@@ -268,10 +278,10 @@ impl Orchestrator {
             listening_since: now(),
             unnamed_requests: 0,
             controls,
-            urgent: None,
+            overlap: None,
+            unanswered: None,
             vocabulary: vocabulary.into(),
             background,
-            muted_file,
             last_title: None,
             quitting: false,
         })
@@ -280,21 +290,19 @@ impl Orchestrator {
     /// Runs until someone closes it. Fails if one of the sources ends.
     pub async fn run(&mut self) -> Result<()> {
         self.prepare_model();
-        if self.muted_file.exists() {
-            self.mute();
-        } else {
-            self.enter(AssistantState::Idle);
-            self.publish();
-        }
+        self.enter(AssistantState::Idle);
+        self.publish();
         while !self.quitting {
-            if let Some(command) = self.urgent.take() {
-                self.on_control(command).await;
-                continue;
-            }
+            self.settle();
             // An answer that began in time is waited for, even past the deadline.
             let deadline = self.deadline().filter(|_| self.heard.is_none());
             tokio::select! {
                 biased;
+                // What was said before a click comes before it.
+                event = self.events.recv() => match event {
+                    Some(event) => self.on_speech(event).await,
+                    None => bail!("a escuta foi encerrada"),
+                },
                 control = self.controls.recv() => match control {
                     Some((command, done)) => {
                         self.on_control(command).await;
@@ -302,10 +310,6 @@ impl Orchestrator {
                         let _ = done.send(());
                     }
                     None => bail!("o canal de controle foi encerrado"),
-                },
-                event = self.events.recv() => match event {
-                    Some(event) => self.on_speech(event).await,
-                    None => bail!("a escuta foi encerrada"),
                 },
                 () = sleep_until(deadline) => self.on_deadline().await,
             }
@@ -345,7 +349,17 @@ impl Orchestrator {
         if state != self.state {
             debug!(from = ?self.state, to = ?state, "state changed");
             self.state = state;
+            self.capture.set_patience(self.patience());
             self.publish();
+        }
+    }
+
+    /// The silence that means that the person has finished.
+    fn patience(&self) -> Duration {
+        let usual = Duration::from_secs_f64(self.config.assistant.answer_after_seconds);
+        match self.state {
+            AssistantState::AwaitingConfirmation { .. } => usual.min(REPLY_PATIENCE),
+            _ => usual,
         }
     }
 
@@ -365,48 +379,39 @@ impl Orchestrator {
     }
 
     async fn on_control(&mut self, command: ControlCommand) {
-        let muted = self.state == AssistantState::Muted;
+        let muted = self.capture.is_muted();
         match command {
-            ControlCommand::Mute | ControlCommand::Toggle if !muted => self.mute(),
+            ControlCommand::Mute | ControlCommand::Toggle if !muted => self.capture.mute(),
             // The eyes open, which says enough.
             ControlCommand::Unmute | ControlCommand::Toggle if muted => self.unmute(),
             ControlCommand::Quit => self.quitting = true,
             // Someone just opened the application.
-            ControlCommand::Greet if self.pending.is_none() => {
+            ControlCommand::Greet => {
                 if muted {
                     self.unmute();
                 }
-                let text = format!("Olá, {}.", self.title());
-                self.respond(&text).await;
+                if self.pending.is_none() {
+                    let text = format!("Olá, {}.", self.title());
+                    self.respond(&text).await;
+                }
             }
             _ => {}
         }
     }
 
     fn unmute(&mut self) {
-        info!("listening again");
-        if let Err(error) = fs::remove_file(&self.muted_file)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            warn!(%error, "could not forget that the microphone was off");
-        }
-        self.input.set_mode(InputMode::Listening);
+        self.capture.unmute(InputMode::Listening);
         self.listening_since = now();
-        self.enter(AssistantState::Idle);
+        if self.state == AssistantState::Muted {
+            self.enter(AssistantState::Idle);
+        }
     }
 
-    /// Releases the microphone and gives up on whatever was pending.
-    fn mute(&mut self) {
-        info!("microphone released");
-        self.urgent = None;
-        self.pending = None;
-        self.turn = None;
-        self.heard = None;
-        self.input.set_mode(InputMode::Released);
-        self.enter(AssistantState::Muted);
-        // So that it does not listen again just because the computer restarted.
-        if let Err(error) = fs::write(&self.muted_file, "") {
-            warn!(%error, "could not remember that the microphone is off");
+    /// With the microphone off and nothing left to answer, there is only
+    /// waiting for it to come back.
+    fn settle(&mut self) {
+        if self.capture.is_muted() && self.heard.is_none() && self.pending.is_none() {
+            self.enter(AssistantState::Muted);
         }
     }
 
@@ -438,6 +443,7 @@ impl Orchestrator {
                     at,
                     accepted: false,
                     interrupts: false,
+                    overlaps: false,
                     rejected: false,
                     draft: None,
                 });
@@ -460,7 +466,7 @@ impl Orchestrator {
                     if heard.interrupts {
                         self.on_interruption(clip, draft).await;
                     } else {
-                        self.on_utterance(heard.at, clip, draft).await;
+                        self.on_utterance(&heard, clip, draft).await;
                     }
                 }
             }
@@ -483,7 +489,7 @@ impl Orchestrator {
         }
         let known = heard.rejected && settled;
         if known || !self.accept(clip).await {
-            self.input.discard(id);
+            self.capture.discard(id);
             self.heard = None;
         }
     }
@@ -497,9 +503,12 @@ impl Orchestrator {
         let accepted = heard.accepted || self.accept(clip.clone()).await;
         let draft = accepted.then(|| {
             let (stt, hint) = (Arc::clone(&self.stt), self.hint(SttPass::Full));
-            Draft(tokio::spawn(
-                async move { stt.transcribe(clip, hint).await },
-            ))
+            // Ready before the silence is long enough.
+            let delay = DRAFT_DELAY.min(self.patience() / 3);
+            Draft(tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                stt.transcribe(clip, hint).await
+            }))
         });
         if let Some(heard) = &mut self.heard {
             heard.rejected = !accepted;
@@ -550,7 +559,9 @@ impl Orchestrator {
         }
     }
 
-    async fn on_utterance(&mut self, at: Instant, clip: AudioClip, draft: Option<Draft>) {
+    async fn on_utterance(&mut self, heard: &Heard, clip: AudioClip, draft: Option<Draft>) {
+        self.overlap = None;
+        self.unanswered = None;
         let previous = self.state;
         if !matches!(previous, AssistantState::AwaitingConfirmation { .. }) {
             self.enter(AssistantState::Transcribing);
@@ -558,11 +569,15 @@ impl Orchestrator {
         let (request, was_named) = self.understand(clip, draft).await;
         // Without the name, a leftover of its own voice would become a request,
         // and it would talk to itself.
-        let itself = self.is_open() && !was_named && is_echo(&request, &self.voice.saying());
+        let saying = self.voice.saying();
+        let itself = self.is_open()
+            && !was_named
+            && (is_echo(&request, &saying)
+                || (heard.overlaps && !takes_the_floor(&request, &saying)));
 
         match previous {
             AssistantState::AwaitingConfirmation { .. } => {
-                self.on_reply(&request, at).await;
+                self.on_reply(&request, heard.at).await;
             }
             AssistantState::FollowUp { .. }
                 if itself || (is_noise(&request, true) && !was_named) =>
@@ -603,12 +618,21 @@ impl Orchestrator {
         self.enter(AssistantState::Transcribing);
         self.unnamed_requests = 0;
         let (request, was_named) = self.understand(clip, draft).await;
-        if self.is_open() && !was_named && is_noise(&request, false) {
-            self.follow_up();
-        } else if self.is_open()
-            || was_named
-            || controls::recognize(&request) == Some(Control::Stop)
+        let control = controls::recognize(&request);
+        let is_meant = was_named || (self.is_open() && !is_noise(&request, false));
+        if let Some(unanswered) = self.unanswered.take()
+            && control.is_none()
         {
+            // The person was not done, or only reacted to the silence.
+            let whole = if is_meant {
+                format!("{unanswered} {request}")
+            } else {
+                unanswered
+            };
+            self.on_request(whole.trim()).await;
+        } else if self.is_open() && !is_meant {
+            self.follow_up();
+        } else if self.is_open() || was_named || control == Some(Control::Stop) {
             self.on_request(&request).await;
         } else {
             // It already did the most important, which was to be quiet.
@@ -672,7 +696,7 @@ impl Orchestrator {
             }
             Some(Control::StopListening) => {
                 self.say("Certo, microfone desligado.").await;
-                self.mute();
+                self.capture.mute();
             }
             Some(Control::Quit) => {
                 self.say("Até logo.").await;
@@ -743,7 +767,7 @@ impl Orchestrator {
 
     /// Alternates between the model and the tools until there is an answer.
     async fn converse(&mut self, mut turn: Turn) {
-        self.input.set_mode(InputMode::Overhearing);
+        self.capture.set_mode(InputMode::Overhearing);
         // Said if the model fails after something was already done.
         let mut done = String::new();
         let trouble = loop {
@@ -766,6 +790,11 @@ impl Orchestrator {
                     }
                 },
                 Step::Think => match self.think(&mut turn).await {
+                    // Nobody heard an answer, so what comes next completes it.
+                    Ok(None) if turn.is_untouched() && self.voice.saying().is_empty() => {
+                        self.unanswered = Some(turn.request().to_owned());
+                        return;
+                    }
                     Ok(None) => {
                         let said = self.voice.saying();
                         let said = match said.trim() {
@@ -832,7 +861,8 @@ impl Orchestrator {
         let ears = Ears {
             events: &mut self.events,
             stt: self.stt.as_ref(),
-            input: self.input.as_ref(),
+            capture: &self.capture,
+            overlap: &mut self.overlap,
             controls: &mut self.controls,
             open: !self.config.wake.name_required,
             voice,
@@ -1048,6 +1078,9 @@ impl Orchestrator {
             expires_at: awaiting.expires_at(),
         });
         self.pending = Some(awaiting);
+        // Only what is said after the question answers it.
+        self.heard = None;
+        self.listening_since = now();
     }
 
     /// Keeps, for the model, that what was asked for was not done.
@@ -1137,7 +1170,7 @@ impl Orchestrator {
         let work = tokio::time::timeout(tool.time_limit(), tool.execute(action, context));
         // The others cannot be left half done, so nobody is listened to.
         let result = if tool.can_interrupt(&args) {
-            self.input.set_mode(InputMode::Overhearing);
+            self.capture.set_mode(InputMode::Overhearing);
             let looks = self.looks();
             let outcome = tokio::select! {
                 result = work => Ok(result),
@@ -1145,7 +1178,7 @@ impl Orchestrator {
             };
             match outcome {
                 Ok(result) => {
-                    self.input.set_mode(InputMode::Listening);
+                    self.capture.set_mode(InputMode::Listening);
                     result
                 }
                 Err(interruption) => {
@@ -1264,12 +1297,13 @@ impl Orchestrator {
     async fn say(&mut self, text: &str) -> Said {
         let previous = self.state;
         self.enter(AssistantState::Speaking);
-        self.input.set_mode(InputMode::Overhearing);
+        self.capture.set_mode(InputMode::Overhearing);
         let looks = self.looks();
         let ears = Ears {
             events: &mut self.events,
             stt: self.stt.as_ref(),
-            input: self.input.as_ref(),
+            capture: &self.capture,
+            overlap: &mut self.overlap,
             controls: &mut self.controls,
             open: !self.config.wake.name_required,
             voice: &self.voice,
@@ -1300,7 +1334,8 @@ impl Orchestrator {
         Ears {
             events: &mut self.events,
             stt: self.stt.as_ref(),
-            input: self.input.as_ref(),
+            capture: &self.capture,
+            overlap: &mut self.overlap,
             controls: &mut self.controls,
             open: !self.config.wake.name_required,
             voice: &self.voice,
@@ -1320,11 +1355,12 @@ impl Orchestrator {
     fn interrupt(&mut self, interruption: Interruption) {
         self.voice.output.stop();
         info!("interrupted");
-        self.input.set_mode(InputMode::Listening);
+        self.capture.set_mode(InputMode::Listening);
+        self.overlap = None;
         let Called { id, at } = match interruption {
             Interruption::Called(called) => called,
-            Interruption::Control(command) => {
-                self.urgent = Some(command);
+            Interruption::Closed => {
+                self.quitting = true;
                 self.heard = None;
                 self.enter(AssistantState::Idle);
                 return;
@@ -1336,6 +1372,7 @@ impl Orchestrator {
             at,
             accepted: true,
             interrupts: true,
+            overlaps: false,
             rejected: false,
             draft: None,
         });
@@ -1344,14 +1381,29 @@ impl Orchestrator {
 
     /// Someone is still talking to the assistant, so it should not speak.
     fn is_interrupted(&self) -> bool {
-        self.urgent.is_some() || self.heard.as_ref().is_some_and(|heard| heard.interrupts)
+        self.quitting || self.heard.as_ref().is_some_and(|heard| heard.interrupts)
     }
 
-    /// What was captured until now may be the assistant itself.
+    /// What was captured until now may be the assistant itself, unless someone
+    /// was already talking over its last words.
     async fn listen_again(&mut self) {
-        self.input.set_mode(InputMode::Paused);
+        if let Some(Called { id, at }) = self.overlap.take().filter(|_| self.is_open()) {
+            self.capture.set_mode(InputMode::Listening);
+            self.listening_since = at;
+            self.heard = Some(Heard {
+                id,
+                at,
+                accepted: true,
+                interrupts: false,
+                overlaps: true,
+                rejected: false,
+                draft: None,
+            });
+            return;
+        }
+        self.capture.set_mode(InputMode::Paused);
         tokio::time::sleep(ECHO_TAIL).await;
-        self.input.set_mode(InputMode::Listening);
+        self.capture.set_mode(InputMode::Listening);
         self.heard = None;
         self.listening_since = now();
     }

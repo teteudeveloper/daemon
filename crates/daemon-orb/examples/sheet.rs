@@ -12,6 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pose = |face, level, failed| Pose {
         face,
         failed,
+        muted: face == Face::Muted,
         level,
         presence: 1.0,
         time: Duration::from_millis(1_300),
