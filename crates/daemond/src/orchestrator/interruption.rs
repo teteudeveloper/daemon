@@ -109,6 +109,10 @@ impl Ears<'_> {
 
     async fn is_called(&self, clip: &AudioClip) -> bool {
         for (hint, matcher) in &self.looks {
+            // It only looks for the name, which nobody has to say.
+            if self.open && hint.pass == SttPass::Wake {
+                continue;
+            }
             match self.stt.transcribe(clip.clone(), hint.clone()).await {
                 Ok(transcript) => {
                     let saying = self.voice.saying();
@@ -117,11 +121,7 @@ impl Ears<'_> {
                     {
                         return true;
                     }
-                    // The quick look is not reliable enough without the name.
-                    if self.open
-                        && hint.pass != SttPass::Wake
-                        && takes_the_floor(&transcript.text, &saying)
-                    {
+                    if self.open && takes_the_floor(&transcript.text, &saying) {
                         return true;
                     }
                 }
