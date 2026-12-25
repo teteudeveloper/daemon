@@ -2,22 +2,18 @@
 Type=Application
 Name=Daemon
 GenericName=Assistente por voz
-Comment=Assistente pessoal por voz, que funciona só neste computador
+Comment=Desenvolvido por teteudeveloper
 Exec=@BIN@/daemond open
 Icon=daemon
 Terminal=false
 StartupNotify=false
 Categories=Utility;Accessibility;
 Keywords=voz;assistente;microfone;
-Actions=mute;unmute;quit;
+Actions=toggle;quit;
 
-[Desktop Action mute]
-Name=Parar de ouvir
-Exec=@BIN@/daemond mute
-
-[Desktop Action unmute]
-Name=Voltar a ouvir
-Exec=@BIN@/daemond unmute
+[Desktop Action toggle]
+Name=Ligar ou desligar o microfone
+Exec=@BIN@/daemond toggle
 
 [Desktop Action quit]
 Name=Encerrar

@@ -27,7 +27,7 @@ use x11rb::{
 
 use crate::{
     eyes::SIZE,
-    stage::{MARGIN, Stage, circle_strips, copy_pixels, wait_for},
+    stage::{Click, MARGIN, Stage, circle_strips, copy_pixels, wait_for},
 };
 
 const DEPTH: u8 = 32;
@@ -39,7 +39,7 @@ pub(crate) struct X11 {
     context: Gcontext,
     visible: bool,
     current: bool,
-    clickable: Option<bool>,
+    clickable: bool,
 }
 
 impl X11 {
@@ -94,7 +94,7 @@ impl X11 {
             context,
             visible: false,
             current: false,
-            clickable: None,
+            clickable: false,
         })
     }
 
@@ -134,10 +134,9 @@ impl Stage for X11 {
         1
     }
 
-    fn show(&mut self, picture: &Pixmap, corner: Corner, clickable: bool) -> Result<()> {
-        if self.clickable != Some(clickable) {
+    fn show(&mut self, picture: &Pixmap, corner: Corner) -> Result<()> {
+        if !self.clickable {
             let strips: Vec<Rectangle> = circle_strips()
-                .filter(|_| clickable)
                 .map(|(x, y, width)| Rectangle {
                     x: x as i16,
                     y: y as i16,
@@ -154,7 +153,7 @@ impl Stage for X11 {
                 0,
                 &strips,
             )?;
-            self.clickable = Some(clickable);
+            self.clickable = true;
         }
         if !self.visible {
             let (x, y) = self.position(corner)?;
@@ -196,8 +195,8 @@ impl Stage for X11 {
         Ok(())
     }
 
-    fn wait(&mut self, wake: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<bool> {
-        let mut clicked = false;
+    fn wait(&mut self, wake: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<Option<Click>> {
+        let mut clicked = None;
         let mut pending = self.connection.poll_for_event()?;
         if pending.is_none() {
             wait_for([self.connection.stream().as_fd(), wake], timeout)?;
@@ -205,7 +204,8 @@ impl Stage for X11 {
         }
         while let Some(event) = pending {
             match event {
-                Event::ButtonPress(_) => clicked = true,
+                Event::ButtonPress(press) if press.detail == 1 => clicked = Some(Click::Main),
+                Event::ButtonPress(press) if press.detail == 3 => clicked = Some(Click::Other),
                 Event::Expose(_) => self.current = false,
                 _ => {}
             }

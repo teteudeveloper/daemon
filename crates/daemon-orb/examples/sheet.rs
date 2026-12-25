@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         time: Duration::from_millis(1_300),
     };
     let poses = [
+        pose(Face::Idle, 0.0, false),
         pose(Face::Listening, 0.0, false),
         pose(Face::Listening, 1.0, false),
         pose(Face::Thinking, 0.0, false),

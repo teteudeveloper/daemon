@@ -13,6 +13,10 @@ pub const SIZE: u32 = 88;
 /// Radius of the circle, within the square. What is left is for the glow.
 pub const RADIUS: f32 = 34.0;
 
+/// Where the microphone is, both across and down, and its radius.
+pub const BADGE: f32 = CENTER + 23.5;
+pub const BADGE_RADIUS: f32 = 11.0;
+
 const CENTER: f32 = SIZE as f32 / 2.0;
 const BODY: [u8; 3] = [13, 17, 25];
 const PUPIL: [u8; 3] = [9, 12, 19];
@@ -34,7 +38,8 @@ pub struct Pose {
 
 fn color(face: Face) -> [u8; 3] {
     match face {
-        Face::Idle | Face::Listening => [64, 156, 255],
+        Face::Hidden | Face::Idle => [104, 136, 180],
+        Face::Listening => [64, 156, 255],
         Face::Thinking => [235, 240, 248],
         Face::Speaking => [72, 226, 232],
         Face::Confirming => [255, 176, 32],
@@ -42,13 +47,33 @@ fn color(face: Face) -> [u8; 3] {
     }
 }
 
+/// Between blinks, in seconds.
+const BLINK: f64 = 4.2;
+/// The middle of a blink, and half of how long it takes.
+const BLINK_AT: f64 = 4.05;
+const HALF_BLINK: f64 = 0.12;
+
+/// How long until the drawing changes by itself. Nothing means never.
+pub fn next_movement(pose: &Pose) -> Option<Duration> {
+    match pose.face {
+        _ if pose.failed => Some(Duration::ZERO),
+        Face::Hidden | Face::Confirming | Face::Muted => None,
+        // At rest, it only blinks, so that being always there costs nothing.
+        Face::Idle => {
+            let moment = pose.time.as_secs_f64() % BLINK;
+            let left = BLINK_AT - HALF_BLINK - moment;
+            Some(Duration::try_from_secs_f64(left).unwrap_or(Duration::ZERO))
+        }
+        Face::Listening | Face::Thinking | Face::Speaking => Some(Duration::ZERO),
+    }
+}
+
 /// How open the eyes are, from 0 to 1. They blink now and then.
 fn openness(pose: &Pose) -> f32 {
-    let seconds = pose.time.as_secs_f32();
     let blinking = match pose.face {
-        Face::Listening | Face::Speaking => {
-            let moment = seconds % 4.2;
-            1.0 - (1.0 - ((moment - 4.05).abs() / 0.12)).max(0.0)
+        Face::Idle | Face::Listening | Face::Speaking => {
+            let moment = pose.time.as_secs_f64() % BLINK;
+            1.0 - (1.0 - ((moment - BLINK_AT).abs() / HALF_BLINK)).max(0.0) as f32
         }
         _ => 1.0,
     };
@@ -56,15 +81,16 @@ fn openness(pose: &Pose) -> f32 {
         _ if pose.failed => 0.62,
         Face::Muted => 0.0,
         Face::Thinking => 0.46,
+        Face::Idle => 0.8,
         _ => 1.0,
     };
     open * blinking
 }
 
 /// Slow and soft, between 0 and 1.
-fn wave(time: Duration, period: f32) -> f32 {
-    let phase = time.as_secs_f32() / period * std::f32::consts::TAU;
-    0.5 - 0.5 * phase.cos()
+fn wave(time: Duration, period: f64) -> f32 {
+    let phase = time.as_secs_f64() / period * std::f64::consts::TAU;
+    (0.5 - 0.5 * phase.cos()) as f32
 }
 
 /// Draws a moment, `scale` times larger. The background is transparent.
@@ -86,7 +112,7 @@ pub fn draw(pose: &Pose, scale: u32) -> Option<Pixmap> {
         Face::Listening => 0.22 + 0.45 * pose.level,
         Face::Speaking => 0.24 + 0.16 * wave(pose.time, 1.3),
         Face::Confirming => 0.5,
-        Face::Muted | Face::Idle => 0.0,
+        Face::Muted | Face::Idle | Face::Hidden => 0.0,
     };
     canvas.glow(tint, strength);
     canvas.fill(circle(CENTER, CENTER, RADIUS)?, BODY, 1.0);
@@ -104,6 +130,7 @@ pub fn draw(pose: &Pose, scale: u32) -> Option<Pixmap> {
     for side in [-1.0, 1.0] {
         canvas.eye(side, CENTER + bob, open, tint, pulse, pose)?;
     }
+    canvas.microphone(pose.face == Face::Muted)?;
     Some(canvas.pixmap)
 }
 
@@ -166,6 +193,41 @@ impl Canvas {
             self.pixmap
                 .fill_path(&path, &paint, FillRule::Winding, self.transform, None);
         }
+    }
+
+    /// Tells at a glance whether it is listening. It is part of the circle, and
+    /// clicking anywhere on it has the same effect.
+    fn microphone(&mut self, muted: bool) -> Option<()> {
+        const X: f32 = BADGE;
+        const Y: f32 = BADGE;
+        const LIGHT: [u8; 3] = [226, 232, 240];
+        let (back, front) = if muted {
+            ([196, 48, 43], [255, 255, 255])
+        } else {
+            ([38, 46, 60], LIGHT)
+        };
+        self.fill(circle(X, Y, BADGE_RADIUS)?, BODY, 1.0);
+        self.fill(circle(X, Y, 9.5)?, back, 1.0);
+
+        let mut capsule = PathBuilder::new();
+        capsule.move_to(X, Y - 3.4);
+        capsule.line_to(X, Y - 0.6);
+        self.line(capsule.finish()?, front, 1.0, 3.8);
+        let mut holder = PathBuilder::new();
+        holder.move_to(X - 3.7, Y - 0.6);
+        holder.cubic_to(X - 3.7, Y + 4.2, X + 3.7, Y + 4.2, X + 3.7, Y - 0.6);
+        holder.move_to(X, Y + 3.1);
+        holder.line_to(X, Y + 5.2);
+        self.line(holder.finish()?, front, 1.0, 1.2);
+        if muted {
+            for (color, width) in [(back, 3.6), (front, 1.4)] {
+                let mut slash = PathBuilder::new();
+                slash.move_to(X - 4.6, Y - 4.9);
+                slash.line_to(X + 4.6, Y + 4.9);
+                self.line(slash.finish()?, color, 1.0, width);
+            }
+        }
+        Some(())
     }
 
     /// `side` is -1 for the left one and 1 for the right one.
@@ -284,6 +346,7 @@ mod tests {
             (Face::Speaking, true),
             (Face::Confirming, false),
             (Face::Muted, false),
+            (Face::Idle, false),
         ] {
             assert_eq!(
                 draw(&later(face), 1) != draw(&pose(face), 1),
@@ -291,6 +354,28 @@ mod tests {
                 "{face:?}"
             );
         }
+    }
+
+    #[test]
+    fn at_rest_it_waits_for_the_next_blink() {
+        let at = |millis| Pose {
+            time: Duration::from_millis(millis),
+            ..pose(Face::Idle)
+        };
+        let left = next_movement(&at(1_000)).unwrap();
+        assert!((2_900..2_960).contains(&left.as_millis()), "{left:?}");
+        assert_eq!(next_movement(&at(4_000)), Some(Duration::ZERO));
+        assert_ne!(draw(&at(4_050), 1), draw(&at(1_000), 1));
+        assert_eq!(next_movement(&pose(Face::Muted)), None);
+    }
+
+    #[test]
+    fn a_muted_microphone_is_easy_to_see() {
+        let badge = |face| {
+            let pixel = draw(&pose(face), 1).unwrap().pixel(60, 67).unwrap();
+            pixel.red()
+        };
+        assert!(badge(Face::Muted) > 150 && badge(Face::Idle) < 80);
     }
 
     #[test]

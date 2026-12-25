@@ -16,7 +16,7 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
-        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        pointer::{BTN_LEFT, BTN_RIGHT, PointerEvent, PointerEventKind, PointerHandler},
     },
     shell::{
         WaylandSurface,
@@ -37,7 +37,7 @@ use wayland_client::{
 
 use crate::{
     eyes::SIZE,
-    stage::{MARGIN, Stage, circle_strips, copy_pixels, wait_for},
+    stage::{Click, MARGIN, Stage, circle_strips, copy_pixels, wait_for},
 };
 
 pub(crate) struct Wayland {
@@ -58,13 +58,13 @@ struct State {
     /// Exists only while something is shown.
     layer: Option<Shown>,
     scale: u32,
-    clicked: bool,
+    clicked: Option<Click>,
 }
 
 struct Shown {
     surface: LayerSurface,
     corner: Corner,
-    clickable: Option<bool>,
+    clickable: bool,
     /// Nothing can be drawn before the first answer of the compositor.
     ready: bool,
     current: bool,
@@ -88,7 +88,7 @@ impl Wayland {
             pointer: None,
             layer: None,
             scale: 1,
-            clicked: false,
+            clicked: None,
         };
         queue.roundtrip(&mut state)?;
         Ok(Self {
@@ -121,7 +121,7 @@ impl Wayland {
         self.state.layer = Some(Shown {
             surface,
             corner,
-            clickable: None,
+            clickable: false,
             ready: false,
             current: false,
         });
@@ -133,7 +133,7 @@ impl Stage for Wayland {
         self.state.scale
     }
 
-    fn show(&mut self, picture: &Pixmap, corner: Corner, clickable: bool) -> Result<()> {
+    fn show(&mut self, picture: &Pixmap, corner: Corner) -> Result<()> {
         if self
             .state
             .layer
@@ -147,16 +147,14 @@ impl Stage for Wayland {
         let Some(shown) = state.layer.as_mut().filter(|shown| shown.ready) else {
             return Ok(());
         };
-        if shown.clickable != Some(clickable) {
+        if !shown.clickable {
             let region = Region::new(&state.compositor)?;
-            if clickable {
-                for (x, y, width) in circle_strips() {
-                    region.add(x, y, width, 1);
-                }
+            for (x, y, width) in circle_strips() {
+                region.add(x, y, width, 1);
             }
             let surface = shown.surface.wl_surface();
             surface.set_input_region(Some(region.wl_region()));
-            shown.clickable = Some(clickable);
+            shown.clickable = true;
         }
         let (width, height) = (picture.width() as i32, picture.height() as i32);
         let (buffer, pixels) =
@@ -182,7 +180,7 @@ impl Stage for Wayland {
         Ok(())
     }
 
-    fn wait(&mut self, wake: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<bool> {
+    fn wait(&mut self, wake: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<Option<Click>> {
         self.queue.dispatch_pending(&mut self.state)?;
         self.connection.flush().context("a tela não responde")?;
         if let Some(guard) = self.queue.prepare_read() {
@@ -201,7 +199,7 @@ impl Stage for Wayland {
         if let Some(error) = self.connection.protocol_error() {
             bail!("erro do protocolo: {error}");
         }
-        Ok(std::mem::take(&mut self.state.clicked))
+        Ok(self.state.clicked.take())
     }
 }
 
@@ -329,9 +327,15 @@ impl PointerHandler for State {
         _: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
-        self.clicked |= events
-            .iter()
-            .any(|event| matches!(event.kind, PointerEventKind::Press { .. }));
+        for event in events {
+            if let PointerEventKind::Press { button, .. } = event.kind {
+                self.clicked = match button {
+                    BTN_LEFT => Some(Click::Main),
+                    BTN_RIGHT => Some(Click::Other),
+                    _ => self.clicked,
+                };
+            }
+        }
     }
 }
 

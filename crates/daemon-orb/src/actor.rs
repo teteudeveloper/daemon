@@ -13,8 +13,8 @@ use anyhow::{Context, Result};
 use daemon_ipc::{ControlCommand, Face, Status};
 
 use crate::{
-    eyes::{Pose, draw},
-    stage,
+    eyes::{Pose, draw, next_movement},
+    stage::{self, Click},
 };
 
 /// Smooth enough for something this small.
@@ -40,19 +40,24 @@ pub fn run() -> Result<()> {
         let latest = *status.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         let pose = actor.pose(latest, now);
-        let look = pose.map(|pose| (pose.face, pose.failed, pose.presence));
+        let look = pose.map(|pose| {
+            let level = (pose.level * 50.0).round();
+            (pose.face, pose.failed, pose.presence, level)
+        });
         // What does not move is drawn once, and hidden it costs nothing.
-        let still = look == drawn
-            && look.is_none_or(|(face, ..)| {
-                matches!(face, Face::Muted | Face::Confirming)
-                    && !actor.is_changing(now)
-                    && stage.is_current()
-            });
+        let still =
+            look == drawn && (look.is_none() || !actor.is_changing(now) && stage.is_current());
+        let rest = match &pose {
+            Some(pose) if still => next_movement(pose),
+            None => None,
+            _ => Some(Duration::ZERO),
+        };
+        let still = rest != Some(Duration::ZERO);
         if !still {
             match &pose {
                 Some(pose) => {
                     let picture = draw(pose, stage.scale()).context("a figura é grande demais")?;
-                    stage.show(&picture, latest.corner, pose.face == Face::Muted)?;
+                    stage.show(&picture, latest.corner)?;
                 }
                 None => stage.hide()?,
             }
@@ -64,8 +69,11 @@ pub fn run() -> Result<()> {
         let next = now + FRAME;
         loop {
             let left = next.saturating_duration_since(Instant::now());
-            if stage.wait(woken.as_fd(), (!still).then_some(left))? && latest.face == Face::Muted {
-                listen_again(socket.clone());
+            let limit = if still { rest } else { Some(left) };
+            match stage.wait(woken.as_fd(), limit)? {
+                Some(Click::Main) => ask(socket.clone(), ControlCommand::Toggle),
+                Some(Click::Other) => ask(socket.clone(), ControlCommand::Quit),
+                None => {}
             }
             let _ = woken.read(&mut [0; 64]);
             if still || Instant::now() >= next {
@@ -76,10 +84,10 @@ pub fn run() -> Result<()> {
 }
 
 /// The service takes a moment to answer, and the drawing cannot stop.
-fn listen_again(socket: PathBuf) {
+fn ask(socket: PathBuf, command: ControlCommand) {
     thread::spawn(move || {
-        if let Err(error) = daemon_ipc::send(&socket, ControlCommand::Unmute) {
-            eprintln!("não foi possível reativar o microfone: {error}");
+        if let Err(error) = daemon_ipc::send(&socket, command) {
+            eprintln!("o serviço não atendeu ao clique: {error}");
         }
     });
 }
@@ -124,7 +132,7 @@ struct Actor {
 impl Actor {
     fn new(now: Instant) -> Self {
         Self {
-            face: Face::Idle,
+            face: Face::Hidden,
             presence: 0.0,
             level: 0.0,
             errors: None,
@@ -142,8 +150,8 @@ impl Actor {
         }
         self.errors = Some(status.errors);
         let failed = self.failed_until.is_some_and(|until| now < until);
-        let visible = status.face != Face::Idle || failed;
-        if status.face != Face::Idle {
+        let visible = status.face != Face::Hidden || failed;
+        if status.face != Face::Hidden {
             self.face = status.face;
         }
 
@@ -215,7 +223,7 @@ mod tests {
         let mut actor = Actor::new(now);
         let second = Duration::from_secs(1);
         assert_eq!(
-            play(&mut actor, status(Face::Idle, 0), &mut now, second),
+            play(&mut actor, status(Face::Hidden, 0), &mut now, second),
             None
         );
         let first = play(&mut actor, status(Face::Listening, 0), &mut now, FRAME).unwrap();
@@ -223,10 +231,10 @@ mod tests {
         let settled = play(&mut actor, status(Face::Listening, 0), &mut now, second).unwrap();
         assert_eq!((settled.presence, settled.face), (1.0, Face::Listening));
         // It leaves with the same face it had.
-        let leaving = play(&mut actor, status(Face::Idle, 0), &mut now, FRAME).unwrap();
+        let leaving = play(&mut actor, status(Face::Hidden, 0), &mut now, FRAME).unwrap();
         assert_eq!(leaving.face, Face::Listening);
         assert_eq!(
-            play(&mut actor, status(Face::Idle, 0), &mut now, second),
+            play(&mut actor, status(Face::Hidden, 0), &mut now, second),
             None
         );
     }
@@ -237,18 +245,18 @@ mod tests {
         let mut actor = Actor::new(now);
         let second = Duration::from_secs(1);
         assert_eq!(
-            play(&mut actor, status(Face::Idle, 7), &mut now, second),
+            play(&mut actor, status(Face::Hidden, 7), &mut now, second),
             None
         );
-        let failed = play(&mut actor, status(Face::Idle, 8), &mut now, second).unwrap();
+        let failed = play(&mut actor, status(Face::Hidden, 8), &mut now, second).unwrap();
         assert!(failed.failed);
         assert_eq!(
-            play(&mut actor, status(Face::Idle, 8), &mut now, second * 2),
+            play(&mut actor, status(Face::Hidden, 8), &mut now, second * 2),
             None
         );
         // The service started again and counts from zero.
         assert_eq!(
-            play(&mut actor, status(Face::Idle, 0), &mut now, second),
+            play(&mut actor, status(Face::Hidden, 0), &mut now, second),
             None
         );
     }

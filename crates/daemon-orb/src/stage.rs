@@ -11,7 +11,7 @@ use rustix::{
 use tiny_skia::Pixmap;
 
 use crate::{
-    eyes::{RADIUS, SIZE},
+    eyes::{BADGE, BADGE_RADIUS, RADIUS, SIZE},
     wayland::Wayland,
     x11::X11,
 };
@@ -19,22 +19,30 @@ use crate::{
 /// Distance from the borders of the screen.
 pub(crate) const MARGIN: i32 = 12;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Click {
+    /// The left button, or a finger.
+    Main,
+    /// The right button.
+    Other,
+}
+
 pub(crate) trait Stage {
     /// Pixels for each unit of the drawing.
     fn scale(&self) -> u32;
 
-    /// Shows a drawing. `clickable` is whether the circle receives clicks;
-    /// otherwise they go to what is behind it.
-    fn show(&mut self, picture: &Pixmap, corner: Corner, clickable: bool) -> Result<()>;
+    /// Shows a drawing. Only the circle receives clicks; around it, they go to
+    /// what is behind.
+    fn show(&mut self, picture: &Pixmap, corner: Corner) -> Result<()>;
 
     /// Whether the screen still has the last drawing, as it should look.
     fn is_current(&self) -> bool;
 
     fn hide(&mut self) -> Result<()>;
 
-    /// Waits for the screen, for `wake` or for the time to pass. Returns whether
-    /// the indicator was clicked.
-    fn wait(&mut self, wake: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<bool>;
+    /// Waits for the screen, for `wake` or for the time to pass. Returns the
+    /// last click on the indicator.
+    fn wait(&mut self, wake: BorrowedFd<'_>, timeout: Option<Duration>) -> Result<Option<Click>>;
 }
 
 /// The layer shell is the best option, but not every desktop offers it: on GNOME
@@ -61,17 +69,22 @@ pub(crate) fn wait_for(fds: [BorrowedFd<'_>; 2], timeout: Option<Duration>) -> R
     Ok(polled.map(|fd| !fd.revents().is_empty()))
 }
 
-/// The circle as horizontal strips of `(x, y, width)`, one unit high.
+/// The circle and the microphone as horizontal strips of `(x, y, width)`, one
+/// unit high.
 pub(crate) fn circle_strips() -> impl Iterator<Item = (i32, i32, i32)> {
-    let center = SIZE as f32 / 2.0;
-    (0..SIZE as i32).filter_map(move |y| {
-        let distance = y as f32 + 0.5 - center;
-        let half = (RADIUS * RADIUS - distance * distance).sqrt();
-        half.is_finite().then(|| {
-            let x = (center - half).ceil() as i32;
-            (x, y, (2.0 * half) as i32)
+    let middle = SIZE as f32 / 2.0;
+    [(middle, RADIUS), (BADGE, BADGE_RADIUS)]
+        .into_iter()
+        .flat_map(|(center, radius)| {
+            (0..SIZE as i32).filter_map(move |y| {
+                let distance = y as f32 + 0.5 - center;
+                let half = (radius * radius - distance * distance).sqrt();
+                half.is_finite().then(|| {
+                    let x = (center - half).ceil() as i32;
+                    (x, y, (2.0 * half) as i32)
+                })
+            })
         })
-    })
 }
 
 /// Screens expect blue first.

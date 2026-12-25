@@ -23,8 +23,12 @@ pub enum ControlCommand {
     /// Stop listening and release the microphone.
     Mute,
     Unmute,
+    /// Mute or unmute, whichever changes something.
+    Toggle,
     /// Say that it is ready, listening again if necessary.
     Greet,
+    /// End the service.
+    Quit,
 }
 
 impl ControlCommand {
@@ -32,14 +36,22 @@ impl ControlCommand {
         match self {
             Self::Mute => "mute",
             Self::Unmute => "unmute",
+            Self::Toggle => "toggle",
             Self::Greet => "greet",
+            Self::Quit => "quit",
         }
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        [Self::Mute, Self::Unmute, Self::Greet]
-            .into_iter()
-            .find(|command| command.name() == text.trim())
+        [
+            Self::Mute,
+            Self::Unmute,
+            Self::Toggle,
+            Self::Greet,
+            Self::Quit,
+        ]
+        .into_iter()
+        .find(|command| command.name() == text.trim())
     }
 }
 
@@ -49,6 +61,8 @@ impl ControlCommand {
 pub enum Face {
     /// Nothing is shown.
     #[default]
+    Hidden,
+    /// Waiting for someone to talk.
     Idle,
     Listening,
     Thinking,
