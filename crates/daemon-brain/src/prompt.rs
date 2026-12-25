@@ -6,6 +6,8 @@ const TEMPLATE: &str = include_str!("../../../config/prompts/system.md");
 pub struct Context<'a> {
     pub name: &'a str,
     pub user: &'a str,
+    /// How it speaks of itself, to match the voice.
+    pub is_feminine: bool,
     pub language: &'a str,
     /// Without the time: any change makes the model read everything again, and
     /// the exact time comes from a tool.
@@ -52,6 +54,15 @@ pub fn system(context: &Context<'_>) -> String {
     let programs = background.programs.join(", ");
     for (field, value) in [
         ("{{nome}}", context.name),
+        ("{{artigo}}", if context.is_feminine { "a" } else { "o" }),
+        (
+            "{{genero}}",
+            if context.is_feminine {
+                "feminino"
+            } else {
+                "masculino"
+            },
+        ),
         ("{{tratamento}}", context.user),
         ("{{idioma_resposta}}", context.language),
         (
@@ -78,6 +89,7 @@ mod tests {
         let text = system(&Context {
             name: "Jarvis",
             user: "senhora Ana",
+            is_feminine: true,
             language: "português do Brasil",
             date: "Hoje é sexta-feira",
             online: true,

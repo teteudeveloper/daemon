@@ -1,6 +1,7 @@
 mod capture;
 mod interruption;
 mod memories;
+mod remote;
 
 use std::{
     collections::HashMap,
@@ -42,6 +43,7 @@ use daemon_domain::{
     wake::WakeMatcher,
 };
 use daemon_ipc::{ControlCommand, Face, Status};
+use daemon_web::RemoteRequest;
 use serde_json::{Value, json};
 use tokio::{
     sync::{mpsc, watch},
@@ -68,6 +70,8 @@ const SECOND_LOOK_TOLERANCE: f64 = 0.1;
 const MAX_UNNAMED: u32 = 3;
 /// "Confirmo" is a single word, so there is no long thought to wait for.
 const REPLY_PATIENCE: Duration = Duration::from_millis(700);
+/// Another device takes longer to reach a button, and to send what was said.
+const REMOTE_DELAY: Duration = Duration::from_secs(7);
 /// Transcribing a long speech again at each pause is a waste.
 const LONG_SPEECH: Duration = Duration::from_secs(12);
 const DRAFT_DELAY: Duration = Duration::from_millis(400);
@@ -106,6 +110,8 @@ pub struct Parts {
     pub status: Arc<watch::Sender<Status>>,
     /// What the indicator, the menu and other programs ask for.
     pub controls: mpsc::Receiver<ControlRequest>,
+    /// What is asked from other devices.
+    pub remote: mpsc::Receiver<RemoteRequest>,
     pub background: Background,
     /// Exists while the microphone was turned off by the user.
     pub muted_file: PathBuf,
@@ -148,6 +154,11 @@ pub struct Orchestrator {
     listening_since: Instant,
     unnamed_requests: u32,
     controls: mpsc::Receiver<ControlRequest>,
+    remote: mpsc::Receiver<RemoteRequest>,
+    /// The current answer, or pending question, is for another device.
+    is_remote: bool,
+    /// The current answer was given up.
+    hushed: bool,
     /// Speech that began while the assistant was busy or speaking.
     overlap: Option<Called>,
     /// A request whose answer had not begun when the person went on talking.
@@ -235,6 +246,7 @@ impl Orchestrator {
             dictionary,
             status,
             controls,
+            remote,
             background,
             muted_file,
         } = parts;
@@ -283,6 +295,9 @@ impl Orchestrator {
             listening_since: now(),
             unnamed_requests: 0,
             controls,
+            remote,
+            is_remote: false,
+            hushed: false,
             overlap: None,
             unanswered: None,
             vocabulary: vocabulary.into(),
@@ -299,6 +314,7 @@ impl Orchestrator {
         self.publish();
         while !self.quitting {
             self.settle();
+            self.hushed = false;
             // An answer that began in time is waited for, even past the deadline.
             let deadline = self.deadline().filter(|_| self.heard.is_none());
             tokio::select! {
@@ -316,6 +332,7 @@ impl Orchestrator {
                     }
                     None => bail!("o canal de controle foi encerrado"),
                 },
+                Some(request) = self.remote.recv() => self.on_remote(request).await,
                 () = sleep_until(deadline) => self.on_deadline().await,
             }
         }
@@ -431,6 +448,10 @@ impl Orchestrator {
             self.record_answer(&awaiting, Stage::Expired);
             info!("confirmation expired");
             self.forsake(&awaiting, "the user did not confirm it in time");
+            // The device shows it, and here there may be nobody.
+            if std::mem::take(&mut self.is_remote) {
+                return;
+            }
             let user = &self.config.assistant.address_user_as;
             let text = format!("Não ouvi a confirmação, {user}. Cancelei.");
             self.say(&text).await;
@@ -438,7 +459,7 @@ impl Orchestrator {
     }
 
     async fn on_speech(&mut self, event: SpeechEvent) {
-        if self.state == AssistantState::Muted {
+        if self.state == AssistantState::Muted || self.is_remote {
             return;
         }
         match event {
@@ -682,6 +703,11 @@ impl Orchestrator {
                 String::new()
             }
         };
+        self.unnamed(text)
+    }
+
+    /// Takes the name out of a request, and tells whether it was there.
+    fn unnamed(&self, text: String) -> (String, bool) {
         let named = second_look(&self.config, &self.matcher).find(&text);
         let was_named = named.is_some();
         let request = match named {
@@ -719,7 +745,8 @@ impl Orchestrator {
                 self.quitting = true;
             }
             Some(Control::Introduce) => {
-                self.respond(&introduction(&user)).await;
+                let is_feminine = self.config.tts.is_feminine();
+                self.respond(&introduction(&user, is_feminine)).await;
             }
             Some(Control::Stop) => self.follow_up(),
             Some(Control::Remember { what }) => self.remember(what).await,
@@ -904,6 +931,7 @@ impl Orchestrator {
             overlap: &mut self.overlap,
             controls: &mut self.controls,
             open: !self.config.wake.name_required,
+            deaf: self.is_remote,
             voice,
             looks,
         };
@@ -960,6 +988,7 @@ impl Orchestrator {
         prompt::system(&prompt::Context {
             name: &self.config.assistant.name,
             user: &self.config.assistant.address_user_as,
+            is_feminine: self.config.tts.is_feminine(),
             language: match self.language {
                 Language::English => "inglês",
                 Language::Spanish => "espanhol",
@@ -1109,7 +1138,12 @@ impl Orchestrator {
     }
 
     fn window(&self) -> Duration {
-        Duration::from_secs(self.config.security.confirmation_seconds)
+        let window = Duration::from_secs(self.config.security.confirmation_seconds);
+        if self.is_remote {
+            window + REMOTE_DELAY
+        } else {
+            window
+        }
     }
 
     fn await_reply(&mut self, awaiting: AwaitingAction) {
@@ -1346,6 +1380,7 @@ impl Orchestrator {
             overlap: &mut self.overlap,
             controls: &mut self.controls,
             open: !self.config.wake.name_required,
+            deaf: self.is_remote,
             voice: &self.voice,
             looks,
         };
@@ -1378,6 +1413,7 @@ impl Orchestrator {
             overlap: &mut self.overlap,
             controls: &mut self.controls,
             open: !self.config.wake.name_required,
+            deaf: self.is_remote,
             voice: &self.voice,
             looks,
         }
@@ -1399,6 +1435,13 @@ impl Orchestrator {
         self.overlap = None;
         let (Called { id, at }, clip) = match interruption {
             Interruption::Called(called, clip) => (called, clip),
+            Interruption::Hushed => {
+                self.hushed = true;
+                self.heard = None;
+                self.listening_since = now();
+                self.enter(AssistantState::Idle);
+                return;
+            }
             Interruption::Closed => {
                 self.quitting = true;
                 self.heard = None;
@@ -1421,12 +1464,15 @@ impl Orchestrator {
 
     /// Someone is still talking to the assistant, so it should not speak.
     fn is_interrupted(&self) -> bool {
-        self.quitting || self.heard.as_ref().is_some_and(|heard| heard.interrupts)
+        self.quitting || self.hushed || self.heard.as_ref().is_some_and(|heard| heard.interrupts)
     }
 
     /// What was captured until now may be the assistant itself, unless someone
     /// was already talking over its last words.
     async fn listen_again(&mut self) {
+        if self.is_remote {
+            return;
+        }
         if let Some(Called { id, at }) = self.overlap.take().filter(|_| self.is_open()) {
             self.capture.set_mode(InputMode::Listening);
             self.listening_since = at;
@@ -1453,17 +1499,14 @@ fn is_about_application(tool: &str) -> bool {
     [OpenApplication::NAME, CloseApplication::NAME].contains(&tool)
 }
 
-/// "Sou o assistente pessoal do senhor Carlos."
-fn introduction(user: &str) -> String {
-    let feminine = ["senhora", "dona", "doutora"];
+/// "Sou a assistente pessoal do senhor Carlos."
+fn introduction(user: &str, is_feminine: bool) -> String {
+    let titles = ["senhora", "dona", "doutora"];
     let first = fold(user);
     let first = first.split(' ').next().unwrap_or_default();
-    let of = if feminine.contains(&first) {
-        "da"
-    } else {
-        "do"
-    };
-    format!("Sou o assistente pessoal {of} {user}.")
+    let of = if titles.contains(&first) { "da" } else { "do" };
+    let the = if is_feminine { "a" } else { "o" };
+    format!("Sou {the} assistente pessoal {of} {user}.")
 }
 
 /// Leaves the result of a tool where the model will see it.

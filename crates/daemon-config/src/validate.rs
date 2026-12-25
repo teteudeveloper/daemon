@@ -20,6 +20,8 @@ pub(crate) fn check(config: &Config) -> Vec<Problem> {
     check_stt(config, &mut problems);
     check_tts(config, &mut problems);
     check_llm(config, &mut problems);
+    // Lower ones are reserved for the system.
+    problems.range("remote.port", config.remote.port, 1_024..=65_535);
     check_security(config, &mut problems);
     if !CORNERS.contains(&config.indicator.corner.as_str()) {
         problems.add(
@@ -142,6 +144,7 @@ fn check_stt(config: &Config, problems: &mut Problems) {
 
 fn check_tts(config: &Config, problems: &mut Problems) {
     problems.range("tts.speed", config.tts.speed, 0.5..=2.0);
+    problems.range("tts.pitch", config.tts.pitch, 0.8..=1.3);
     for (tag, voice) in &config.tts.voices {
         let field = format!("tts.voices.{tag}");
         // Kokoro names voices as language letter, gender letter, underscore, name.
@@ -155,11 +158,14 @@ fn check_tts(config: &Config, problems: &mut Problems) {
                 continue;
             }
         };
-        let well_formed = voice.split_once('_').is_some_and(|(prefix, name)| {
-            prefix.len() == 2
-                && prefix.ends_with(['m', 'f'])
-                && !name.is_empty()
-                && name.chars().all(|c| c.is_ascii_alphanumeric())
+        // Several voices can be mixed.
+        let well_formed = voice.split('+').all(|part| {
+            part.split_once('_').is_some_and(|(prefix, name)| {
+                prefix.len() == 2
+                    && prefix.ends_with(['m', 'f'])
+                    && !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphanumeric())
+            })
         });
         if !well_formed || !voice.starts_with(prefixes) {
             problems.add(field, format!("\"{voice}\" não é uma voz desse idioma"));

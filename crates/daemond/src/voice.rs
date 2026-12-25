@@ -91,6 +91,7 @@ impl Voice {
                     words.push_str(&raw);
                     words.push(' ');
                 }
+                let mut caption = Some(raw);
                 let mut sentences = text.sentences();
                 // The sooner the first words are ready, the sooner it speaks.
                 if first && !sentences.is_empty() {
@@ -99,7 +100,7 @@ impl Voice {
                 }
                 for sentence in sentences {
                     let clip = self.tts.synthesize(&sentence, voice).await?;
-                    if ready.send(clip).await.is_err() {
+                    if ready.send((caption.take(), clip)).await.is_err() {
                         // Playback failed, and its error is the one worth reporting.
                         return anyhow::Ok(());
                     }
@@ -109,13 +110,16 @@ impl Voice {
         };
         let play = async move {
             let mut spoke = false;
-            while let Some(clip) = queue.recv().await {
+            while let Some((caption, clip)) = queue.recv().await {
                 // The sender is part of the voice, so it is always there.
                 let _ = self
                     .yielding
                     .subscribe()
                     .wait_for(|yielding| !yielding)
                     .await;
+                if let Some(caption) = caption {
+                    self.output.caption(&caption).await;
+                }
                 self.output.play(clip).await?;
                 spoke = true;
             }

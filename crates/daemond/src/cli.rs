@@ -39,6 +39,9 @@ Comandos:
   mute           faz o serviço parar de ouvir e libera o microfone
   unmute         faz o serviço voltar a ouvir
   toggle         alterna entre os dois; bom para um atalho de teclado
+  connect        mostra na tela como conectar um celular ou outro computador
+  devices        lista os aparelhos conectados
+  disconnect     desconecta todos os aparelhos
   check-config   valida a configuração e sai
   help           mostra esta ajuda
   version        mostra a versão
@@ -59,6 +62,9 @@ pub enum Command {
         config: Option<PathBuf>,
     },
     Control(ControlCommand),
+    Connect,
+    Devices,
+    Disconnect,
     #[cfg(feature = "dev-text")]
     Hear {
         files: Vec<PathBuf>,
@@ -114,6 +120,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         "mute" => Command::Control(ControlCommand::Mute),
         "unmute" => Command::Control(ControlCommand::Unmute),
         "toggle" => Command::Control(ControlCommand::Toggle),
+        "connect" => Command::Connect,
+        "devices" => Command::Devices,
+        "disconnect" => Command::Disconnect,
         #[cfg(feature = "dev-text")]
         "hear" => Command::Hear {
             files: args.map(PathBuf::from).collect(),

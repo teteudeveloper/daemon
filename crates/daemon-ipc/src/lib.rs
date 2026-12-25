@@ -27,6 +27,8 @@ pub enum ControlCommand {
     Toggle,
     /// Say that it is ready, listening again if necessary.
     Greet,
+    /// Give up the current answer.
+    Stop,
     /// End the service.
     Quit,
 }
@@ -38,6 +40,7 @@ impl ControlCommand {
             Self::Unmute => "unmute",
             Self::Toggle => "toggle",
             Self::Greet => "greet",
+            Self::Stop => "stop",
             Self::Quit => "quit",
         }
     }
@@ -48,6 +51,7 @@ impl ControlCommand {
             Self::Unmute,
             Self::Toggle,
             Self::Greet,
+            Self::Stop,
             Self::Quit,
         ]
         .into_iter()

@@ -135,6 +135,7 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         dictionary: paths.pronunciation_file(),
         status: Arc::default(),
         controls: mpsc::channel(1).1,
+        remote: mpsc::channel(1).1,
         background: engines::background(&paths),
         muted_file: paths.muted_file(),
     })?;

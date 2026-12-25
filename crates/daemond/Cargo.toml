@@ -24,6 +24,7 @@ daemon-domain.workspace = true
 daemon-ipc.workspace = true
 daemon-memory.workspace = true
 daemon-speech.workspace = true
+daemon-web.workspace = true
 hound = { workspace = true, optional = true }
 ort.workspace = true
 serde_json.workspace = true

@@ -14,6 +14,8 @@ use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::*;
 
+mod remote;
+
 /// The length of a clip selects, from a script, what was said in it.
 #[derive(Default)]
 struct FakeStt {
@@ -240,6 +242,7 @@ struct Room {
     status: Arc<watch::Sender<Status>>,
     events: mpsc::Sender<SpeechEvent>,
     controls: mpsc::Sender<ControlRequest>,
+    remote: mpsc::Sender<RemoteRequest>,
     config_file: PathBuf,
     /// What the fake tools executed.
     done: Arc<Mutex<Vec<String>>>,
@@ -300,6 +303,7 @@ impl Room {
         });
         let (events, event_queue) = mpsc::channel(32);
         let (controls, control_queue) = mpsc::channel(4);
+        let (remote, remote_queue) = mpsc::channel(1);
         let background = Background {
             profile: "Ele se chama Carlos.".to_owned(),
             ..Background::default()
@@ -318,6 +322,7 @@ impl Room {
             dictionary: directory.join("pronunciation.toml"),
             status: status.clone(),
             controls: control_queue,
+            remote: remote_queue,
             background,
             muted_file: directory.join("muted"),
         })
@@ -335,6 +340,7 @@ impl Room {
             status,
             events,
             controls,
+            remote,
             config_file,
             done,
             service,
@@ -1220,7 +1226,7 @@ async fn it_introduces_itself_and_can_be_closed_by_voice() {
     let room = Room::open("introduce");
     assert_eq!(
         room.say("Quem é você?").await,
-        ["Sou o assistente pessoal do senhor Carlos."]
+        ["Sou a assistente pessoal do senhor Carlos."]
     );
     // Without the name, this is only the beginning of a request.
     room.say("fecha o").await;

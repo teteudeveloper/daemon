@@ -14,6 +14,7 @@ pub struct Config {
     pub stt: Stt,
     pub tts: Tts,
     pub llm: Llm,
+    pub remote: Remote,
     pub web: Web,
     pub security: Security,
     pub indicator: Indicator,
@@ -55,6 +56,7 @@ pub struct Stt {
 #[serde(deny_unknown_fields)]
 pub struct Tts {
     pub speed: f64,
+    pub pitch: f64,
     /// Voice by language tag.
     pub voices: BTreeMap<String, String>,
 }
@@ -65,6 +67,14 @@ pub struct Llm {
     pub endpoint: String,
     pub model: String,
     pub max_tool_calls: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remote {
+    /// Other devices in the same network can talk to the assistant.
+    pub enabled: bool,
+    pub port: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -130,6 +140,15 @@ const ALWAYS_EXCLUDED: &[&str] = &[
     ".local/share/keyrings",
     ".local/share/kwalletd",
 ];
+
+impl Tts {
+    /// Whether the voice in the user's language is a woman's.
+    pub fn is_feminine(&self) -> bool {
+        self.voices
+            .get("pt-BR")
+            .is_some_and(|voice| voice.chars().nth(1) == Some('f'))
+    }
+}
 
 impl Security {
     pub(crate) fn allowed_entries(&self) -> &[String] {

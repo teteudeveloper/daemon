@@ -4,11 +4,13 @@ use std::{
     fs, io,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail};
 use daemon_ipc::{ControlCommand, MAX_LINE, Status, WATCH};
+use daemon_web::{Access, Invitation};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -19,8 +21,13 @@ use tracing::warn;
 
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// A command and where to report that it was carried out.
-pub type ControlRequest = (ControlCommand, oneshot::Sender<()>);
+pub use daemon_web::ControlRequest;
+
+/// Asks how to connect another device. Only from this computer.
+const CONNECT: &str = "connect";
+
+/// Filled when other devices can connect.
+pub type Invite = Arc<OnceLock<(Access, u16)>>;
 
 /// Removes the socket when the service ends.
 #[derive(Debug)]
@@ -37,7 +44,12 @@ impl ControlServer {
     pub async fn start(
         socket: PathBuf,
         status: watch::Receiver<Status>,
-    ) -> Result<(Self, mpsc::Receiver<ControlRequest>)> {
+        invite: Invite,
+    ) -> Result<(
+        Self,
+        mpsc::Receiver<ControlRequest>,
+        mpsc::Sender<ControlRequest>,
+    )> {
         if UnixStream::connect(&socket).await.is_ok() {
             bail!("o Daemon já está em execução");
         }
@@ -57,8 +69,8 @@ impl ControlServer {
             .with_context(|| format!("não foi possível abrir {}", socket.display()))?;
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
         let (requests, receiver) = mpsc::channel(4);
-        tokio::spawn(accept(listener, requests, status));
-        Ok((Self(socket), receiver))
+        tokio::spawn(accept(listener, requests.clone(), status, invite));
+        Ok((Self(socket), receiver, requests))
     }
 }
 
@@ -66,11 +78,17 @@ async fn accept(
     listener: UnixListener,
     requests: mpsc::Sender<ControlRequest>,
     status: watch::Receiver<Status>,
+    invite: Invite,
 ) {
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(answer(stream, requests.clone(), status.clone()));
+                tokio::spawn(answer(
+                    stream,
+                    requests.clone(),
+                    status.clone(),
+                    invite.clone(),
+                ));
             }
             Err(error) => {
                 warn!(%error, "control connection refused");
@@ -84,6 +102,7 @@ async fn answer(
     mut stream: UnixStream,
     requests: mpsc::Sender<ControlRequest>,
     status: watch::Receiver<Status>,
+    invite: Invite,
 ) {
     let (reader, mut writer) = stream.split();
     let mut line = String::new();
@@ -92,6 +111,16 @@ async fn answer(
     if line.trim() == WATCH {
         // Ends when the indicator leaves, which is its right.
         let _ = report(&mut writer, status).await;
+        return;
+    }
+    if line.trim() == CONNECT {
+        let invitation = invite
+            .get()
+            .and_then(|(access, port)| Invitation::new(access, *port).ok())
+            .and_then(|invitation| serde_json::to_string(&invitation).ok());
+        let _ = writer
+            .write_all(invitation.unwrap_or_default().as_bytes())
+            .await;
         return;
     }
     let reply = match (read, ControlCommand::parse(&line)) {
@@ -121,6 +150,23 @@ async fn report(
     }
 }
 
+/// Asks the running service for a way to connect another device.
+pub async fn invitation(socket: &Path) -> Result<Invitation> {
+    let mut stream = UnixStream::connect(socket)
+        .await
+        .context("o Daemon não está em execução")?;
+    stream.write_all(format!("{CONNECT}\n").as_bytes()).await?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await?;
+    if reply.is_empty() {
+        bail!(
+            "o acesso por outros aparelhos está desligado; coloque `enabled = true` na seção \
+             [remote] da configuração e reinicie o Daemon"
+        );
+    }
+    serde_json::from_str(&reply).context("resposta inesperada do serviço")
+}
+
 /// Asks the running service to carry out a command.
 pub async fn send(socket: &Path, command: ControlCommand) -> Result<()> {
     let mut stream = UnixStream::connect(socket)
@@ -148,10 +194,11 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("daemon-control-{}", std::process::id()));
         let socket = directory.join("control.sock");
         let status = watch::Sender::new(Status::default());
-        let (server, mut requests) = ControlServer::start(socket.clone(), status.subscribe())
-            .await
-            .unwrap();
-        let second = ControlServer::start(socket.clone(), status.subscribe());
+        let (server, mut requests, _) =
+            ControlServer::start(socket.clone(), status.subscribe(), Invite::default())
+                .await
+                .unwrap();
+        let second = ControlServer::start(socket.clone(), status.subscribe(), Invite::default());
         assert!(second.await.is_err());
 
         let watched = socket.clone();

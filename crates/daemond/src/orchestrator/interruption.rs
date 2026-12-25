@@ -25,6 +25,8 @@ use crate::{control::ControlRequest, voice::Voice};
 pub(super) enum Interruption {
     /// With what was said, if the person already stopped.
     Called(Called, Option<AudioClip>),
+    /// The answer is no longer wanted.
+    Hushed,
     /// Closed, such as by a click.
     Closed,
 }
@@ -46,6 +48,8 @@ pub(super) struct Ears<'a> {
     pub controls: &'a mut mpsc::Receiver<ControlRequest>,
     /// Whoever talks to it does not need to say its name.
     pub open: bool,
+    /// The answer is for another device, so what is heard here is ignored.
+    pub deaf: bool,
     pub voice: &'a Voice,
     /// The quick look and the careful one, each with its own tolerance.
     pub looks: [(SttHint, WakeMatcher); 2],
@@ -66,6 +70,7 @@ impl Ears<'_> {
                         let muted = self.capture.is_muted();
                         match command {
                             ControlCommand::Quit => return Interruption::Closed,
+                            ControlCommand::Stop => return Interruption::Hushed,
                             // Stops hearing, and not what it is doing.
                             ControlCommand::Mute | ControlCommand::Toggle if !muted => {
                                 self.capture.mute();
@@ -91,6 +96,9 @@ impl Ears<'_> {
                 // Whoever runs the service finds out that listening ended.
                 return std::future::pending().await;
             };
+            if self.deaf {
+                continue;
+            }
             let paused = matches!(event, SpeechEvent::Paused { .. });
             let (id, clip, last) = match event {
                 // It was already on its way when the microphone was turned off.

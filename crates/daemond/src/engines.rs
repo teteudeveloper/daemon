@@ -61,6 +61,7 @@ pub async fn voice(
         KokoroSettings {
             directory: paths.models_dir().join("kokoro"),
             speed: config.tts.speed,
+            pitch: config.tts.pitch,
             threads: THREADS,
         },
     )

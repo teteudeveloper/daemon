@@ -20,16 +20,17 @@ use daemon_config::{Config, XdgPaths};
 use daemon_domain::listening::InputMode;
 use daemon_ipc::{ControlCommand, Face, Status};
 use daemon_memory::SqliteMemory;
+use daemon_web::{Access, Remote, RemoteRequest};
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::watch,
+    sync::{mpsc, watch},
 };
-use tracing::info;
+use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
     cli::Command,
-    control::ControlServer,
+    control::{ControlRequest, ControlServer, Invite},
     orchestrator::{Orchestrator, Parts},
 };
 
@@ -61,6 +62,20 @@ fn dispatch() -> Result<()> {
         }
         Command::Open => session::open()?,
         Command::Control(command) => send_control(command)?,
+        Command::Connect => session::connect(&XdgPaths::from_env()?)?,
+        Command::Devices => {
+            let devices = Access::new(XdgPaths::from_env()?.remote_dir()).devices();
+            if devices.is_empty() {
+                println!("Nenhum aparelho conectado.");
+            }
+            for device in devices {
+                println!("{}, desde {}", device.name, device.since);
+            }
+        }
+        Command::Disconnect => {
+            Access::new(XdgPaths::from_env()?.remote_dir()).forget_all()?;
+            println!("Todos os aparelhos foram desconectados.");
+        }
         #[cfg(feature = "dev-text")]
         Command::Hear { files } => {
             init_logging()?;
@@ -149,6 +164,37 @@ async fn send_control(command: ControlCommand) -> Result<()> {
     control::send(&XdgPaths::from_env()?.control_socket(), command).await
 }
 
+/// Not being able to is no reason to stop working on this computer.
+fn open_to_devices(
+    config: &Config,
+    access: Access,
+    requests: mpsc::Sender<RemoteRequest>,
+    controls: mpsc::Sender<ControlRequest>,
+    status: &watch::Sender<Status>,
+    invite: &Invite,
+) {
+    let remote = Remote {
+        access: access.clone(),
+        name: config.assistant.name.clone(),
+        requests,
+        controls,
+        status: status.subscribe(),
+    };
+    // The configuration only accepts valid ones.
+    let port = u16::try_from(config.remote.port).unwrap_or_default();
+    match daemon_web::bind(remote, port) {
+        Ok(server) => {
+            let _ = invite.set((access, port));
+            tokio::spawn(async move {
+                if let Err(error) = server.run().await {
+                    error!(%error, "other devices can no longer connect");
+                }
+            });
+        }
+        Err(error) => error!(%error, port, "other devices cannot connect"),
+    }
+}
+
 #[tokio::main]
 async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result<()> {
     let mut terminate =
@@ -169,7 +215,9 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         // Always the same, so that there is never anything to show.
         hidden.subscribe()
     };
-    let (_server, controls) = ControlServer::start(paths.control_socket(), shown).await?;
+    let invite = Invite::default();
+    let (_server, controls, control_sender) =
+        ControlServer::start(paths.control_socket(), shown, Arc::clone(&invite)).await?;
     let status = Arc::new(visible);
 
     let environment = engines::onnx_environment()?;
@@ -190,6 +238,12 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let microphone = Arc::new(microphone);
     tokio::spawn(session::meter(Arc::clone(&status), microphone.clone()));
     info!(name = %config.assistant.name, "listening");
+    // One at a time: whoever asks waits for the previous answer.
+    let (requests, remote) = mpsc::channel(1);
+    if config.remote.enabled {
+        let access = Access::new(paths.remote_dir());
+        open_to_devices(&config, access, requests, control_sender, &status, &invite);
+    }
     let mut orchestrator = Orchestrator::new(Parts {
         voice,
         stt: Arc::new(transcriber),
@@ -208,6 +262,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         dictionary: paths.pronunciation_file(),
         status,
         controls,
+        remote,
         background: engines::background(paths),
         muted_file: paths.muted_file(),
     })?;

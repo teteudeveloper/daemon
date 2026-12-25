@@ -39,6 +39,10 @@ start 8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb "$KOKORO/
 while read -r sha256 voice; do
     start "$sha256" "$KOKORO/voices/$voice.bin" "kokoro/voices/$voice.bin"
 done <<'VOICES'
+3da7b5b2d91847ebf5646f57631af6ececae3c29a89cd300f06edf9aa6cfe9ee pf_dora
+d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b af_heart
+f66ec66bd295acb18372e37008533a9a3228483ccd294e7538d5d9294ac9a532 ef_dora
+409b69248798fcdc2542330c76953d230710f19b057e59cb82fdc3c4cf71265c if_sara
 0175c753f59c54e7fd5a995bedef0c5ff2fb67e0043dd3dcb2ae74ec2acbeb2a pm_alex
 8b012db3185778afe2e45a62cbad69db73021774fe68dda634bcc748a982eede pm_santa
 1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1 am_michael

@@ -91,6 +91,11 @@ impl XdgPaths {
     }
 
     /// Memories and conversations.
+    /// The certificate and the devices that may connect.
+    pub fn remote_dir(&self) -> PathBuf {
+        self.data_dir.join("remote")
+    }
+
     pub fn memory_file(&self) -> PathBuf {
         self.data_dir.join("memory.db")
     }

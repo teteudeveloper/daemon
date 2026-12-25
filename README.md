@@ -1,6 +1,6 @@
 # Daemon
 
-Assistente pessoal por voz para Linux. Ele ouve, entende, age e responde no próprio computador: áudio e memórias não saem dele. Só as pesquisas usam a internet, e levam apenas a pergunta.
+Assistente pessoal por voz para Linux. Ele ouve, entende, age e responde no próprio computador: áudio e memórias não saem dele, a não ser para os aparelhos que você conectar. Só as pesquisas usam a internet, e levam apenas a pergunta.
 
 ## Instalar
 
@@ -39,6 +39,29 @@ Para o que é recente, como notícias, cotações, esportes, versões e previsã
 Como tudo o que é dito vira pedido, desligue o microfone em chamadas ou com a TV ligada. Para ele só atender quando ouvir o nome, use `name_required = true` em `[wake]`.
 
 Ações arriscadas só acontecem depois que você diz "confirmo".
+
+## Falar pelo celular ou por outro computador
+
+Funciona com os aparelhos da mesma rede. Primeiro, ligue o acesso em `~/.config/daemon/daemon.toml` e reinicie com `systemctl --user restart daemond`:
+
+```toml
+[remote]
+enabled = true
+```
+
+Se houver um firewall, libere a porta só para a sua rede. Com o `ufw`, trocando o endereço pelo da sua rede:
+
+```sh
+sudo ufw allow from 192.168.0.0/24 to any port 8443 proto tcp
+```
+
+Depois, clique com o botão direito no ícone do Daemon e escolha **Conectar outro aparelho** (ou use `daemond connect`). Aponte a câmera do celular para o código. Na primeira vez, o navegador avisa que a conexão não é particular: é o certificado feito pelo seu computador, e pode continuar.
+
+- Toque no rosto para falar; ele percebe quando você termina. Também dá para escrever.
+- A resposta toca no aparelho. Ações arriscadas mostram os botões Confirmar e Cancelar.
+- `daemond devices` lista os aparelhos, e `daemond disconnect` desconecta todos.
+
+Quem tem um aparelho conectado controla o computador. Só conecte os seus, e não use em redes públicas.
 
 ## Indicador
 

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#0a0e14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Daemon</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+
+<main id="pairing" hidden>
+  <img src="/icon.svg" alt="" width="88" height="88">
+  <h1>Conectar este aparelho</h1>
+  <p>No computador, procure Daemon no menu, clique com o botão direito e escolha “Conectar outro aparelho”.</p>
+  <form id="pair">
+    <label for="code">Código</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH" required>
+    <button class="primary">Conectar</button>
+  </form>
+  <p id="pair-error" class="error" role="alert"></p>
+</main>
+
+<main id="talk" hidden>
+  <header>
+    <button id="microphone" class="quiet" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/><path class="cut" d="M4 4l16 16"/></svg>
+      <span>Microfone do computador</span>
+    </button>
+    <button id="leave" class="quiet">Desconectar</button>
+  </header>
+
+  <button id="face" aria-label="Falar">
+    <canvas></canvas>
+  </button>
+
+  <section class="lines">
+    <p id="hint" role="status"></p>
+    <p id="heard"></p>
+    <p id="said" aria-live="polite"></p>
+  </section>
+
+  <div id="confirm" hidden>
+    <button id="no">Cancelar</button>
+    <button id="yes" class="primary">Confirmar</button>
+  </div>
+
+  <form id="write">
+    <input id="text" aria-label="Escrever um pedido" placeholder="Ou escreva aqui" autocomplete="off" enterkeyhint="send" maxlength="1000">
+    <button class="primary" aria-label="Enviar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+    </button>
+  </form>
+</main>
+
+</body>
+</html>

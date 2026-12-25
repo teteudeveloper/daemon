@@ -25,17 +25,24 @@ vocabulary = []
 
 [tts]
 speed = 1.0                              # de 0.5 a 2.0
+pitch = 1.12                             # de 0.8 a 1.3; mais alto, voz mais fina e jovem
 
 [tts.voices]
-"pt-BR" = "pm_alex"                      # alternativa: pm_santa
-"en" = "am_michael"
-"es" = "em_alex"
-"it" = "im_nicola"
+# Femininas: pf_dora, af_heart, ef_dora e if_sara. Masculinas: pm_alex, pm_santa,
+# am_michael, em_alex e im_nicola. Duas podem ser misturadas: "pf_dora+af_heart".
+"pt-BR" = "pf_dora"
+"en" = "af_heart"
+"es" = "ef_dora"
+"it" = "if_sara"
 
 [llm]
 endpoint = "http://127.0.0.1:11434"      # só aceita http e endereços deste computador
 model = "qwen3:4b-instruct"              # o qwen3:4b sem "instruct" é lento: raciocina antes de tudo
 max_tool_calls = 6
+
+[remote]
+enabled = false                          # controlar por outros aparelhos da mesma rede: daemond connect
+port = 8443
 
 [web]
 enabled = true                           # pesquisa na internet; só a pergunta sai do computador

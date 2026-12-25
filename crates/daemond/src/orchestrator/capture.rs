@@ -20,6 +20,8 @@ pub(super) struct Capture {
     input: Arc<dyn AudioInput>,
     status: Arc<watch::Sender<Status>>,
     muted: AtomicBool,
+    /// Someone is talking from another device.
+    suspended: AtomicBool,
     /// Exists while it is off, so that it stays so when the computer restarts.
     file: PathBuf,
 }
@@ -34,6 +36,7 @@ impl Capture {
             input,
             status,
             muted: AtomicBool::new(file.exists()),
+            suspended: AtomicBool::default(),
             file,
         };
         if capture.is_muted() {
@@ -48,9 +51,20 @@ impl Capture {
     }
 
     pub fn set_mode(&self, mode: InputMode) {
-        if !self.is_muted() {
+        if !self.is_muted() && !self.suspended.load(Ordering::Relaxed) {
             self.input.set_mode(mode);
         }
+    }
+
+    /// Hears nothing until it is resumed.
+    pub fn suspend(&self) {
+        self.set_mode(InputMode::Paused);
+        self.suspended.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resume(&self, mode: InputMode) {
+        self.suspended.store(false, Ordering::Relaxed);
+        self.set_mode(mode);
     }
 
     pub fn set_patience(&self, patience: Duration) {
@@ -81,7 +95,7 @@ impl Capture {
     pub fn unmute(&self, mode: InputMode) {
         info!("listening again");
         self.muted.store(false, Ordering::Relaxed);
-        self.input.set_mode(mode);
+        self.set_mode(mode);
         self.publish();
         if let Err(error) = fs::remove_file(&self.file)
             && error.kind() != io::ErrorKind::NotFound

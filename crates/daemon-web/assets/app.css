@@ -1,0 +1,113 @@
+:root {
+  --ground: #0a0e14;
+  --surface: #141b26;
+  --line: #243044;
+  --text: #e8eef7;
+  --dim: #8b98ab;
+  --accent: #409cff;
+  --bad: #ff7a70;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+html, body { height: 100%; overscroll-behavior: none; }
+
+body {
+  background: var(--ground);
+  color: var(--text);
+  font: 400 17px/1.45 system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+svg {
+  width: 22px; height: 22px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+main {
+  height: 100dvh;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+}
+
+input {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  padding: 13px 20px;
+}
+input::placeholder { color: var(--dim); }
+
+.primary { background: var(--accent); color: #06121f; font-weight: 600; }
+.primary:disabled { opacity: .4; cursor: default; }
+.error { color: var(--bad); min-height: 1.5em; }
+
+/* Talking */
+header { display: flex; justify-content: space-between; gap: 12px; }
+
+.quiet {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 0 4px;
+  color: var(--dim); font-size: 15px;
+}
+.quiet:hover { color: var(--text); }
+.quiet .cut { display: none; }
+.quiet[aria-pressed="false"] .cut { display: inline; }
+.quiet[aria-pressed="false"] svg { color: var(--bad); }
+
+#face {
+  flex: 1 1 0; min-height: 140px; width: 100%;
+  position: relative;
+  border-radius: 24px;
+}
+/* Out of the flow, or its own size would keep the button from shrinking. */
+#face canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.lines {
+  flex: none; min-height: 150px; max-height: 34dvh; overflow-y: auto;
+  text-align: center; padding: 8px 4px 20px;
+}
+#hint { color: var(--dim); font-size: 15px; }
+#heard { color: var(--dim); }
+#said { font-size: 21px; line-height: 1.4; margin-top: 8px; text-wrap: pretty; }
+.lines p:empty { display: none; }
+
+#confirm { display: flex; gap: 12px; padding-bottom: 14px; }
+#confirm button {
+  flex: 1; min-height: 52px; border-radius: 26px; font-weight: 600;
+}
+#no { background: var(--surface); }
+#yes { background: #ffb020; color: #221500; }
+
+#write { display: flex; gap: 10px; }
+#write input { flex: 1; }
+#write button {
+  width: 52px; height: 52px; border-radius: 50%; flex: none;
+  display: grid; place-items: center;
+}
+
+/* Pairing */
+#pairing { justify-content: center; align-items: center; text-align: center; gap: 14px; }
+#pairing h1 { font-size: 25px; font-weight: 650; }
+#pairing p { color: var(--dim); max-width: 34ch; }
+#pairing .error { color: var(--bad); }
+#pair { display: grid; gap: 12px; width: min(320px, 100%); margin-top: 10px; }
+#pair label { font-size: 15px; color: var(--dim); }
+#code { text-align: center; font-size: 24px; letter-spacing: .1em; text-transform: uppercase; }
+#pair button { min-height: 52px; border-radius: 26px; }
+
+@media (max-height: 480px) {
+  .lines { min-height: 84px; padding-bottom: 10px; }
+  #said { font-size: 18px; margin-top: 2px; }
+}

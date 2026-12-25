@@ -72,6 +72,9 @@ pub trait AudioOutput: Send + Sync {
     /// Silences the output at once and forgets what was queued.
     fn stop(&self);
 
+    /// Shows, where there is a screen for it, what is about to be played.
+    async fn caption(&self, _text: &str) {}
+
     /// Lowers the volume while someone talks over it, or restores it.
     fn duck(&self, _quiet: bool) {}
 }

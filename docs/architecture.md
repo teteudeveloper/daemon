@@ -10,6 +10,7 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 | `daemon-config` | configuração, dicionário de pronúncia e pastas XDG | em uso |
 | `daemond` | montagem e ponto de entrada | escuta, confirma, executa e responde |
 | `daemon-speech` | voz com Kokoro; transcrição com Whisper | em uso |
+| `daemon-web` | página e servidor para outros aparelhos da rede | em uso |
 | `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
 | `daemon-actions` | ferramentas, comando livre, pacotes e auditoria | em uso |
 | `daemon-brain` | comandos diretos e IA | em uso |
@@ -92,6 +93,16 @@ systemd --user ─► daemond ─► socket local ─► daemon-orb (olhos no ca
 
 O serviço publica o estado a cada mudança, e o indicador o desenha. Se um dos dois cair, o outro continua e o systemd reinicia o que caiu. As regras estão na [decisão 0012](decisions/0012-indicador-e-instalacao.md), e as instruções de uso, no [README](../README.md).
 
+## Outros aparelhos
+
+`daemon-web` serve a página por HTTPS e entrega cada pedido ao orquestrador por um canal, um de cada vez. Durante o pedido, a saída de áudio é trocada por uma que envia a voz e as legendas ao aparelho, em partes, e o microfone do computador é ignorado. As regras de acesso estão na [decisão 0016](decisions/0016-outros-aparelhos-e-voz-feminina.md).
+
+Para ver a página com um assistente de mentira:
+
+```
+cargo run -p daemon-web --example preview -- /tmp/daemon-preview
+```
+
 ## Configuração
 
 O arquivo do usuário é aplicado sobre [config/daemon.toml](../config/daemon.toml), a única fonte dos valores padrão, embutida no binário. Campos desconhecidos são recusados e os valores inválidos são listados juntos.
@@ -116,7 +127,7 @@ Para ouvir a voz (a feature `dev-text` não faz parte do produto):
 
 ```
 cargo run -p daemond --features dev-text -- voice-test
-cargo run -p daemond --features dev-text -- voice-test --voice pm_santa
+cargo run -p daemond --features dev-text -- voice-test --voice pf_dora
 cargo run -p daemond --features dev-text -- say "São 14:30, senhor Carlos."
 ```
 

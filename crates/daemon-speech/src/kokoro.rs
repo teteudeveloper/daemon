@@ -34,6 +34,8 @@ pub struct KokoroSettings {
     /// Holds `model.onnx` and the `voices` directory.
     pub directory: PathBuf,
     pub speed: f64,
+    /// Above 1, a higher and younger voice, at the same speed.
+    pub pitch: f64,
     pub threads: usize,
 }
 
@@ -141,7 +143,10 @@ impl Engine {
         for chunk in split(&phonemes) {
             samples.extend(self.infer(&chunk, voice)?);
         }
-        let clip = AudioClip::new(samples, SAMPLE_RATE).map_err(failed)?;
+        // Playing it faster raises the whole voice, and it was made slower by as
+        // much. Nothing is lost, unlike when a finished voice is processed.
+        let sample_rate = (f64::from(SAMPLE_RATE) * self.settings.pitch).round() as u32;
+        let clip = AudioClip::new(samples, sample_rate).map_err(failed)?;
         debug!(
             ?phonemized,
             total = ?started.elapsed(),
@@ -170,7 +175,7 @@ impl Engine {
         input.extend(tokens);
         input.push(0);
 
-        let speed = self.settings.speed as f32;
+        let speed = (self.settings.speed / self.settings.pitch) as f32;
         run(&mut self.session, input, style, speed).map_err(failed)
     }
 
@@ -178,17 +183,26 @@ impl Engine {
         if self.voices.contains_key(voice) {
             return Ok(());
         }
-        // The name becomes part of a path, so it cannot leave the directory.
-        let is_plain = voice
-            .0
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if !is_plain {
-            return Err(unknown(voice));
+        let mut mixed: Vec<f32> = Vec::new();
+        let parts: Vec<&str> = voice.0.split('+').collect();
+        for part in &parts {
+            // The name becomes part of a path, so it cannot leave the directory.
+            let is_plain =
+                !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !is_plain {
+                return Err(unknown(voice));
+            }
+            let file = self.settings.directory.join("voices").join(part);
+            let bytes = fs::read(file.with_extension("bin")).map_err(|_| unknown(voice))?;
+            let styles = read_floats(&bytes);
+            if mixed.is_empty() {
+                mixed = vec![0.0; styles.len()];
+            }
+            for (sum, value) in mixed.iter_mut().zip(styles) {
+                *sum += value / parts.len() as f32;
+            }
         }
-        let file = self.settings.directory.join("voices").join(&voice.0);
-        let bytes = fs::read(file.with_extension("bin")).map_err(|_| unknown(voice))?;
-        self.voices.insert(voice.clone(), read_floats(&bytes));
+        self.voices.insert(voice.clone(), mixed);
         Ok(())
     }
 }
@@ -249,6 +263,7 @@ mod tests {
             KokoroSettings {
                 directory: PathBuf::from("/nonexistent"),
                 speed: 1.0,
+                pitch: 1.0,
                 threads: 1,
             },
         )

@@ -129,7 +129,7 @@ mod tests {
         let slower = Config::parse("[assistant]\nanswer_after_seconds = 4").unwrap();
         assert_eq!(slower.assistant.answer_after_seconds, 4.0);
         assert_eq!(config.tts.voices["pt-BR"], "pm_santa");
-        assert_eq!(config.tts.voices["en"], "am_michael");
+        assert_eq!(config.tts.voices["en"], "af_heart");
     }
 
     #[test]

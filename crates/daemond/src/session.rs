@@ -2,10 +2,15 @@
 //! that it is ready, and being opened as an application.
 
 use std::{
-    env, io,
+    env, fs,
+    io::{self, Write},
     os::{
         linux::net::SocketAddrExt,
-        unix::{ffi::OsStrExt, net::SocketAddr, net::UnixDatagram},
+        unix::{
+            ffi::OsStrExt,
+            fs::OpenOptionsExt,
+            net::{SocketAddr, UnixDatagram},
+        },
     },
     process::{Command, Stdio},
     sync::Arc,
@@ -13,10 +18,13 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use daemon_config::XdgPaths;
 use daemon_domain::{listening::AudioInput, state::AssistantState};
 use daemon_ipc::{ControlCommand, Face, Status};
 use tokio::sync::watch;
 use tracing::warn;
+
+use crate::control;
 
 const UNIT: &str = "daemond.service";
 /// How often the indicator follows the voice.
@@ -90,6 +98,41 @@ fn try_open() -> Result<()> {
         bail!("o serviço não iniciou; veja `journalctl --user -u {UNIT}`");
     }
     daemon_ipc::send(&socket, ControlCommand::Greet).context("o serviço não respondeu")
+}
+
+/// Shows on the screen how to connect another device.
+pub fn connect(paths: &XdgPaths) -> Result<()> {
+    let result = try_connect(paths);
+    if let Err(error) = &result {
+        tell(&format!("Não foi possível conectar: {error:#}"));
+    }
+    result
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn try_connect(paths: &XdgPaths) -> Result<()> {
+    let invitation = control::invitation(&paths.control_socket()).await?;
+    println!(
+        "Abra {} no outro aparelho e digite o código {}.\nEle vale por 5 minutos.",
+        invitation.address,
+        invitation.spoken_code()
+    );
+    let page = paths.runtime_dir().join("connect.html");
+    // Only the user can read the code.
+    let _ = fs::remove_file(&page);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&page)?
+        .write_all(invitation.page().as_bytes())?;
+    // Without a browser here, the terminal is enough.
+    let _ = Command::new("xdg-open")
+        .arg(&page)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    Ok(())
 }
 
 fn systemctl(args: &[&str]) -> Result<bool> {

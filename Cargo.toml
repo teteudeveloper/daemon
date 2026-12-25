@@ -17,15 +17,23 @@ daemon-domain = { path = "crates/daemon-domain" }
 daemon-ipc = { path = "crates/daemon-ipc" }
 daemon-memory = { path = "crates/daemon-memory" }
 daemon-speech = { path = "crates/daemon-speech" }
+daemon-web = { path = "crates/daemon-web" }
 
 anyhow = "1.0.105"
 async-trait = "0.1.92"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+axum-server = { version = "0.9.2", default-features = false, features = ["tls-rustls-no-provider"] }
+base64 = "0.22"
 audioadapter-buffers = "5.1"
 cpal = "0.18.2"
 futures-core = "0.3.34"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 hound = "3.5"
 jiff = "1.1.1"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+ring = "0.17.14"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # Only release candidates exist, and they may break between versions.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "tracing", "download-binaries", "tls-rustls", "api-24"] }
 regex = "1.12"
@@ -40,6 +48,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 smithay-client-toolkit = { version = "0.21.1", default-features = false }
 thiserror = "2.0.24"
+time = "0.3"
 tiny-skia = { version = "0.12.0", default-features = false, features = ["simd", "std"] }
 tokio = "1.55.0"
 toml = "1.2.3"
