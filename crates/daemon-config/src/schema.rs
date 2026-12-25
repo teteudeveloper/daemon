@@ -57,6 +57,8 @@ pub struct Stt {
 pub struct Tts {
     pub speed: f64,
     pub pitch: f64,
+    /// Only for Supertonic.
+    pub steps: u64,
     /// Voice by language tag.
     pub voices: BTreeMap<String, String>,
 }
@@ -146,8 +148,50 @@ impl Tts {
     pub fn is_feminine(&self) -> bool {
         self.voices
             .get("pt-BR")
-            .is_some_and(|voice| voice.chars().nth(1) == Some('f'))
+            .is_some_and(|voice| voice.starts_with('F') || voice.chars().nth(1) == Some('f'))
     }
+
+    /// Whether the voice in the user's language is from Supertonic, and not from
+    /// Kokoro. Only one of them is loaded, and it speaks all the languages.
+    pub fn is_supertonic(&self) -> bool {
+        self.voices
+            .get("pt-BR")
+            .is_some_and(|voice| is_supertonic(voice))
+    }
+
+    /// The voice of each language. The ones that are not from the same engine as
+    /// the user's give place to a similar one that is.
+    pub fn matching_voices(&self) -> BTreeMap<String, String> {
+        let main = self.voices.get("pt-BR").cloned().unwrap_or_default();
+        let gender = if self.is_feminine() { "f" } else { "m" };
+        self.voices
+            .iter()
+            .map(|(tag, voice)| {
+                let matching = if is_supertonic(voice) == self.is_supertonic() {
+                    voice.clone()
+                } else if self.is_supertonic() {
+                    main.clone()
+                } else {
+                    match (tag.as_str(), gender) {
+                        ("en", "f") => "af_heart",
+                        ("en", _) => "am_michael",
+                        ("es", "f") => "ef_dora",
+                        ("es", _) => "em_alex",
+                        ("it", "f") => "if_sara",
+                        ("it", _) => "im_nicola",
+                        _ => return (tag.clone(), voice.clone()),
+                    }
+                    .to_owned()
+                };
+                (tag.clone(), matching)
+            })
+            .collect()
+    }
+}
+
+/// "F1" or "M1", while the ones from Kokoro look like "pf_dora".
+pub(crate) fn is_supertonic(voice: &str) -> bool {
+    matches!(voice.as_bytes(), [b'F' | b'M', b'1'..=b'5'])
 }
 
 impl Security {

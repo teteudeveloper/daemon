@@ -10,14 +10,14 @@
 body {
   min-height: 100vh; display: grid; place-content: center; justify-items: center;
   gap: 18px; padding: 32px 20px; text-align: center;
-  background: #0a0e14; color: #e8eef7; font: 17px/1.5 system-ui, sans-serif;
+  background: #040405; color: #f3f3f5; font: 17px/1.5 system-ui, sans-serif;
 }
 h1 { font-size: 27px; font-weight: 650; }
-p { color: #8b98ab; max-width: 46ch; }
+p { color: #9a9aa3; max-width: 46ch; }
 .qr { background: #fff; padding: 14px; border-radius: 18px; line-height: 0; }
 .qr svg { width: 260px; height: 260px; }
-strong { color: #e8eef7; font-weight: 600; }
-.code { font-size: 32px; letter-spacing: .1em; color: #e8eef7; }
+strong { color: #f3f3f5; font-weight: 600; }
+.code { font-size: 32px; letter-spacing: .1em; color: #f3f3f5; }
 </style>
 </head>
 <body>
@@ -26,7 +26,7 @@ strong { color: #e8eef7; font-weight: 600; }
 <div class="qr">{{qr}}</div>
 <p>Ou abra <strong>{{address}}</strong> e digite:</p>
 <p class="code">{{code}}</p>
-<p>Na primeira vez, o navegador avisa que a conexão não é particular. É esperado, porque o certificado foi feito por este computador: toque em “Avançado” e continue.</p>
+<p>Na primeira vez, o navegador avisa que a conexão não é particular: toque em “Avançado” ou “Mostrar detalhes” e continue. Depois de conectar, a página ensina a instalar o certificado deste computador, e o aviso não volta.</p>
 <p>O código funciona uma vez e vale por 5 minutos.</p>
 </body>
 </html>

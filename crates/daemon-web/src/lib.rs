@@ -22,6 +22,8 @@ use tokio::sync::{mpsc, oneshot};
 #[derive(Debug)]
 pub struct RemoteRequest {
     pub input: RemoteInput,
+    /// It completes the previous one, which was given up before the answer.
+    pub continues: bool,
     /// Where the answer goes, piece by piece.
     pub reply: mpsc::Sender<RemoteEvent>,
 }

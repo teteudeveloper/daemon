@@ -16,9 +16,16 @@ use daemon_actions::{
 use daemon_audio::Speaker;
 use daemon_brain::{Ollama, prompt::Background};
 use daemon_config::{Config, XdgPaths, load_pronunciations};
-use daemon_domain::{action::Tool, language::Language, normalize::Normalizer, speech::VoiceId};
+use daemon_domain::{
+    action::Tool,
+    language::Language,
+    normalize::Normalizer,
+    speech::{TextToSpeech, VoiceId},
+};
 use daemon_ipc::Corner;
-use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
+use daemon_speech::{
+    Kokoro, KokoroSettings, Supertonic, SupertonicSettings, Whisper, WhisperSettings,
+};
 use ort::environment::Environment;
 use tokio::sync::watch;
 use tracing::warn;
@@ -45,9 +52,9 @@ pub async fn voice(
 ) -> Result<Voice> {
     let mut voices: HashMap<Language, VoiceId> = config
         .tts
-        .voices
-        .iter()
-        .map(|(tag, id)| (Language::from_tag(tag), VoiceId(id.clone())))
+        .matching_voices()
+        .into_iter()
+        .map(|(tag, id)| (Language::from_tag(&tag), VoiceId(id)))
         .collect();
     if let Some(id) = chosen {
         voices.insert(Language::Portuguese, VoiceId(id.to_owned()));
@@ -56,19 +63,30 @@ pub async fn voice(
         voices.contains_key(&Language::Portuguese),
         "nenhuma voz em português está configurada"
     );
-    let tts = Kokoro::load(
-        environment.clone(),
-        KokoroSettings {
+    let tts: Arc<dyn TextToSpeech> = if config.tts.is_supertonic() {
+        for (language, voice) in &mut voices {
+            voice.0 = format!("{language}/{}", voice.0);
+        }
+        let settings = SupertonicSettings {
+            directory: paths.models_dir().join("supertonic"),
+            speed: config.tts.speed,
+            pitch: config.tts.pitch,
+            steps: config.tts.steps,
+            threads: THREADS,
+        };
+        Arc::new(Supertonic::load(environment.clone(), settings).await?)
+    } else {
+        let settings = KokoroSettings {
             directory: paths.models_dir().join("kokoro"),
             speed: config.tts.speed,
             pitch: config.tts.pitch,
             threads: THREADS,
-        },
-    )
-    .await?;
+        };
+        Arc::new(Kokoro::load(environment.clone(), settings).await?)
+    };
     Ok(Voice {
         normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
-        tts: Arc::new(tts),
+        tts,
         output: Arc::new(Speaker::new()?),
         voices,
         said: Mutex::default(),

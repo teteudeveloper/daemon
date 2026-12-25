@@ -67,8 +67,6 @@ async fn only_paired_devices_are_answered() {
         ("GET", "/api/status"),
         ("POST", "/api/ask"),
         ("POST", "/api/stop"),
-        ("POST", "/api/microphone"),
-        ("POST", "/api/leave"),
     ] {
         let response = site.send(NEAR, request(method, path, "errada", "oi")).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
@@ -123,7 +121,7 @@ async fn an_answer_comes_in_pieces() {
     let response = site
         .send(NEAR, request("POST", "/api/ask", &key, " que horas são "))
         .await;
-    let RemoteRequest { input, reply } = site.requests.recv().await.unwrap();
+    let RemoteRequest { input, reply, .. } = site.requests.recv().await.unwrap();
     assert!(matches!(input, RemoteInput::Text(text) if text == "que horas são"));
     for event in [
         RemoteEvent::Say("São duas.".to_owned()),

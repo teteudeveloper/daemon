@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use daemon_domain::{
     audio::AudioOutput,
     language::Language,
-    normalize::Normalizer,
+    normalize::{Normalizer, SpeakableText},
     speech::{TextToSpeech, VoiceId},
 };
 use tokio::sync::{mpsc, watch};
@@ -81,7 +81,11 @@ impl Voice {
 
         let mut first = true;
         let synthesize = async move {
-            while let Some(raw) = texts.recv().await {
+            while let Some(mut raw) = texts.recv().await {
+                // What was written meanwhile is read in the same breath.
+                while !first && let Ok(more) = texts.try_recv() {
+                    raw = format!("{raw} {more}");
+                }
                 // Something like a lone emoji leaves nothing to be said.
                 let Ok(text) = self.normalizer.normalize_in(&raw, language) else {
                     continue;
@@ -96,7 +100,11 @@ impl Voice {
                 // The sooner the first words are ready, the sooner it speaks.
                 if first && !sentences.is_empty() {
                     first = false;
-                    sentences.splice(..1, sentences[0].clone().opening());
+                    let rest = SpeakableText::flowing(sentences.split_off(1));
+                    sentences = sentences.remove(0).opening();
+                    sentences.extend(rest);
+                } else {
+                    sentences = SpeakableText::flowing(sentences);
                 }
                 for sentence in sentences {
                     let clip = self.tts.synthesize(&sentence, voice).await?;
@@ -211,14 +219,17 @@ mod tests {
     #[tokio::test]
     async fn speech_starts_before_everything_is_synthesized() {
         let (voice, log) = voice(false);
+        // Shorter ones would be read together.
+        let long = format!("{}fim.", "palavra ".repeat(20));
         voice
-            .say("Uma. Duas. Três. Quatro. Cinco. 6.")
+            .say(&format!("Uma. {long} {long} {long} 6."))
             .await
             .unwrap();
         let log = log.lock().unwrap();
+        let last = log.iter().rposition(|e| e.starts_with("tts ")).unwrap();
         let position = |entry: &str| log.iter().position(|e| e == entry).unwrap();
-        assert!(position("play") < position("tts seis."), "{log:?}");
-        assert_eq!(log.iter().filter(|entry| *entry == "play").count(), 6);
+        assert!(position("play") < last, "{log:?}");
+        assert_eq!(log.iter().filter(|entry| *entry == "play").count(), 4);
         assert_eq!(log.last().unwrap(), "drain");
     }
 

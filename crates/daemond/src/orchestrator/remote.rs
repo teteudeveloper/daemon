@@ -74,7 +74,12 @@ impl AudioOutput for RemoteOutput {
 
 impl Orchestrator {
     /// Attends to one request, while the microphone of the computer is ignored.
-    pub(super) async fn on_remote(&mut self, RemoteRequest { input, reply }: RemoteRequest) {
+    pub(super) async fn on_remote(&mut self, request: RemoteRequest) {
+        let RemoteRequest {
+            input,
+            continues,
+            reply,
+        } = request;
         info!("request from another device");
         // A question is only answered from where it was asked.
         if !self.is_remote
@@ -86,7 +91,7 @@ impl Orchestrator {
         let at = now();
         self.heard = None;
         self.overlap = None;
-        self.unanswered = None;
+        let unanswered = self.unanswered.take().filter(|_| continues);
         self.unnamed_requests = 0;
         self.is_remote = true;
         self.capture.suspend();
@@ -105,6 +110,11 @@ impl Orchestrator {
                 }
                 self.understand(clip, None).await.0
             }
+        };
+        let request = match unanswered {
+            Some(start) if is_noise(&request, false) => start,
+            Some(start) => format!("{start} {request}"),
+            None => request,
         };
         // Whoever left early is noticed when the answer is played.
         let _ = reply.send(RemoteEvent::Heard(request.clone())).await;

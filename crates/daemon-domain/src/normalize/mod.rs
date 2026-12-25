@@ -45,6 +45,23 @@ impl SpeakableText {
             .collect()
     }
 
+    /// Joins sentences that fit together. Read as a whole, they sound like
+    /// someone talking, and not like a list.
+    pub fn flowing(sentences: Vec<Self>) -> Vec<Self> {
+        const LONGEST: usize = 180;
+        let mut joined: Vec<Self> = Vec::new();
+        for sentence in sentences {
+            match joined.last_mut() {
+                Some(last) if last.0.chars().count() + sentence.0.chars().count() < LONGEST => {
+                    last.0.push(' ');
+                    last.0.push_str(&sentence.0);
+                }
+                _ => joined.push(sentence),
+            }
+        }
+        joined
+    }
+
     /// Splits a long sentence at its first natural pause, so that its beginning
     /// can be heard while the rest is prepared.
     pub fn opening(self) -> Vec<Self> {
@@ -392,6 +409,14 @@ mod tests {
         );
         assert_eq!(open("São três da tarde, senhor.").len(), 1);
         assert_eq!(open(&"palavra ".repeat(12)).len(), 1);
+    }
+
+    #[test]
+    fn short_sentences_flow_together() {
+        let text = Normalizer::default()
+            .normalize("Tudo certo. Pode falar.")
+            .unwrap();
+        assert_eq!(SpeakableText::flowing(text.sentences()), [text]);
     }
 
     #[test]

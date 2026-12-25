@@ -1,41 +1,39 @@
 :root {
-  --ground: #0a0e14;
-  --surface: #141b26;
-  --line: #243044;
-  --text: #e8eef7;
-  --dim: #8b98ab;
-  --accent: #409cff;
-  --bad: #ff7a70;
+  --ground: #040405;
+  --surface: #131316;
+  --line: #2a2a30;
+  --text: #f3f3f5;
+  --dim: #9a9aa3;
+  --bad: #ff6b62;
   color-scheme: dark;
 }
 
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-
 html, body { height: 100%; overscroll-behavior: none; }
 
 body {
   background: var(--ground);
   color: var(--text);
-  font: 400 17px/1.45 system-ui, sans-serif;
+  font: 400 17px/1.45 -apple-system, system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 
 button, input { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 
 svg {
-  width: 22px; height: 22px; flex: none;
-  fill: none; stroke: currentColor; stroke-width: 2;
+  width: 24px; height: 24px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round;
 }
 
 main {
   height: 100dvh;
-  max-width: 640px;
+  max-width: 620px;
   margin: 0 auto;
-  padding: max(16px, env(safe-area-inset-top)) 20px max(16px, env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) 20px max(18px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
 }
@@ -44,70 +42,71 @@ input {
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 26px;
-  padding: 13px 20px;
+  border-radius: 28px;
+  padding: 14px 20px;
 }
 input::placeholder { color: var(--dim); }
 
-.primary { background: var(--accent); color: #06121f; font-weight: 600; }
-.primary:disabled { opacity: .4; cursor: default; }
-.error { color: var(--bad); min-height: 1.5em; }
-
 /* Talking */
-header { display: flex; justify-content: space-between; gap: 12px; }
-
-.quiet {
-  display: flex; align-items: center; gap: 8px;
-  min-height: 44px; padding: 0 4px;
-  color: var(--dim); font-size: 15px;
-}
-.quiet:hover { color: var(--text); }
-.quiet .cut { display: none; }
-.quiet[aria-pressed="false"] .cut { display: inline; }
-.quiet[aria-pressed="false"] svg { color: var(--bad); }
-
-#face {
-  flex: 1 1 0; min-height: 140px; width: 100%;
-  position: relative;
-  border-radius: 24px;
-}
+#orb { flex: 1 1 0; min-height: 130px; width: 100%; position: relative; border-radius: 28px; }
 /* Out of the flow, or its own size would keep the button from shrinking. */
-#face canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#orb canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Without 3D, a ring is still something to touch. */
+#orb.plain::after {
+  content: ""; position: absolute; inset: 0; margin: auto;
+  width: 180px; height: 180px; border-radius: 50%; border: 2px solid var(--text);
+}
 
 .lines {
-  flex: none; min-height: 150px; max-height: 34dvh; overflow-y: auto;
-  text-align: center; padding: 8px 4px 20px;
+  flex: none; min-height: 140px; max-height: 34dvh; overflow-y: auto;
+  padding: 4px 4px 22px; text-align: center;
 }
-#hint { color: var(--dim); font-size: 15px; }
-#heard { color: var(--dim); }
-#said { font-size: 21px; line-height: 1.4; margin-top: 8px; text-wrap: pretty; }
 .lines p:empty { display: none; }
+#heard { color: var(--dim); }
+#said { font-size: 22px; line-height: 1.38; margin-top: 6px; text-wrap: pretty; }
+#hint { color: var(--dim); font-size: 15px; margin-top: 10px; }
 
 #confirm { display: flex; gap: 12px; padding-bottom: 14px; }
-#confirm button {
-  flex: 1; min-height: 52px; border-radius: 26px; font-weight: 600;
-}
-#no { background: var(--surface); }
-#yes { background: #ffb020; color: #221500; }
+#confirm button { flex: 1; min-height: 54px; border-radius: 27px; font-weight: 600; }
+#no { background: var(--surface); border: 1px solid var(--line); }
+#yes { background: #ffc46b; color: #221500; }
 
-#write { display: flex; gap: 10px; }
-#write input { flex: 1; }
-#write button {
-  width: 52px; height: 52px; border-radius: 50%; flex: none;
+#write { display: flex; gap: 12px; align-items: center; }
+.field { flex: 1; min-width: 0; position: relative; }
+.field input { width: 100%; height: 56px; padding-right: 58px; }
+#send {
+  position: absolute; right: 6px; top: 6px; width: 44px; height: 44px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--text); color: var(--ground);
+}
+#microphone {
+  flex: none; width: 56px; height: 56px; border-radius: 50%;
   display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--line); color: var(--bad);
+  transition: background .2s, color .2s;
 }
+#microphone[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--ground); }
+#microphone[aria-pressed="true"] .cut { display: none; }
 
-/* Pairing */
-#pairing { justify-content: center; align-items: center; text-align: center; gap: 14px; }
-#pairing h1 { font-size: 25px; font-weight: 650; }
-#pairing p { color: var(--dim); max-width: 34ch; }
-#pairing .error { color: var(--bad); }
-#pair { display: grid; gap: 12px; width: min(320px, 100%); margin-top: 10px; }
+/* Getting in */
+.page { align-items: center; text-align: center; gap: 16px; overflow-y: auto; }
+.page > :first-child { margin-top: auto; }
+.page > :last-child { margin-bottom: auto; }
+.page h1 { font-size: 25px; font-weight: 650; line-height: 1.25; text-wrap: balance; }
+.page p { color: var(--dim); max-width: 36ch; }
+.page img { border-radius: 50%; }
+.page .error { color: var(--bad); min-height: 1.5em; }
+.page ol { text-align: left; padding: 0 0 0 1.4em; max-width: 36ch; display: grid; gap: 12px; color: var(--dim); }
+.page b { color: var(--text); font-weight: 600; }
+.primary {
+  background: var(--text); color: var(--ground); font-weight: 600; text-decoration: none;
+  min-height: 54px; border-radius: 27px; padding: 0 28px; display: grid; place-items: center;
+}
+.plain-button { min-height: 48px; padding: 0 24px; color: var(--text); font-weight: 600; }
+#pair { display: grid; gap: 12px; width: min(320px, 100%); }
 #pair label { font-size: 15px; color: var(--dim); }
 #code { text-align: center; font-size: 24px; letter-spacing: .1em; text-transform: uppercase; }
-#pair button { min-height: 52px; border-radius: 26px; }
 
 @media (max-height: 480px) {
-  .lines { min-height: 84px; padding-bottom: 10px; }
+  .lines { min-height: 70px; padding-bottom: 10px; }
   #said { font-size: 18px; margin-top: 2px; }
 }

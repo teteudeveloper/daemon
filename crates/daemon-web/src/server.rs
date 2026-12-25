@@ -26,7 +26,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{info, warn};
 
 use crate::{
-    Access, ControlRequest, RemoteEvent, RemoteInput, RemoteRequest, address, certificate,
+    Access, ControlRequest, RemoteEvent, RemoteInput, RemoteRequest, address,
+    certificate::Certificates,
 };
 
 const COOKIE: &str = "daemon_key";
@@ -42,6 +43,10 @@ const PIECES: usize = 64;
 const BUSY: Duration = Duration::from_secs(20);
 /// Sent by the page. Other sites cannot send it without permission.
 const OWN_HEADER: &str = "x-daemon";
+/// Marks what completes a request that was still being thought about.
+const CONTINUES: &str = "x-continues";
+/// The computer may change networks, or only get one after starting.
+const ADDRESS_CHECK: Duration = Duration::from_secs(30);
 
 /// What the server needs from the service.
 #[derive(Debug, Clone)]
@@ -66,11 +71,15 @@ type Shared = State<Arc<Context>>;
 pub struct Server {
     listener: std::net::TcpListener,
     tls: RustlsConfig,
+    certificates: Certificates,
+    address: Option<Ipv4Addr>,
     router: Router,
 }
 
 pub fn bind(remote: Remote, port: u16) -> io::Result<Server> {
-    let tls = certificate::load(remote.access.directory())?;
+    let certificates = Certificates::new(remote.access.directory());
+    let current = address::of_this_computer();
+    let tls = certificates.server(current)?;
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
     let listener = std::net::TcpListener::bind(address)?;
     listener.set_nonblocking(true)?;
@@ -79,17 +88,47 @@ pub fn bind(remote: Remote, port: u16) -> io::Result<Server> {
         listener,
         tls: RustlsConfig::from_config(Arc::new(tls)),
         router: router(remote),
+        certificates,
+        address: current,
     })
 }
 
 impl Server {
     pub async fn run(self) -> io::Result<()> {
+        tokio::spawn(follow_address(
+            self.tls.clone(),
+            self.certificates,
+            self.address,
+        ));
         let service = self
             .router
             .into_make_service_with_connect_info::<SocketAddr>();
         axum_server::from_tcp_rustls(self.listener, self.tls)?
             .serve(service)
             .await
+    }
+}
+
+/// Keeps the certificate valid for the address of the moment.
+async fn follow_address(
+    tls: RustlsConfig,
+    certificates: Certificates,
+    mut known: Option<Ipv4Addr>,
+) {
+    loop {
+        tokio::time::sleep(ADDRESS_CHECK).await;
+        let current = address::of_this_computer();
+        if current.is_none() || current == known {
+            continue;
+        }
+        match certificates.server(current) {
+            Ok(config) => {
+                info!("the address of this computer changed");
+                tls.reload_from_config(Arc::new(config));
+                known = current;
+            }
+            Err(error) => warn!(%error, "could not follow the new address"),
+        }
     }
 }
 
@@ -102,8 +141,6 @@ fn router(remote: Remote) -> Router {
         .route("/api/status", get(status))
         .route("/api/ask", post(ask))
         .route("/api/stop", post(stop))
-        .route("/api/microphone", post(microphone))
-        .route("/api/leave", post(leave))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&context),
             only_paired,
@@ -132,11 +169,11 @@ fn router(remote: Remote) -> Router {
             }),
         )
         .route(
-            "/face.js",
+            "/orb.js",
             get(|| {
                 asset(
                     "text/javascript; charset=utf-8",
-                    include_str!("../assets/face.js"),
+                    include_str!("../assets/orb.js"),
                 )
             }),
         )
@@ -167,6 +204,34 @@ fn router(remote: Remote) -> Router {
                 )
             }),
         )
+        .route(
+            "/audio.js",
+            get(|| {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../assets/audio.js"),
+                )
+            }),
+        )
+        .route(
+            "/sw.js",
+            get(|| {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../assets/sw.js"),
+                )
+            }),
+        )
+        .route(
+            "/icon.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../assets/icon.png"),
+                )
+            }),
+        )
+        .route("/daemon.crt", get(authority))
         .route("/api/pair", post(pair).layer(DefaultBodyLimit::max(1_000)))
         .merge(paired)
         .layer(DefaultBodyLimit::max(MAX_SPEECH))
@@ -175,6 +240,27 @@ fn router(remote: Remote) -> Router {
             only_local,
         ))
         .with_state(context)
+}
+
+/// Public by nature: it is what a device needs to recognize this computer.
+async fn authority(State(context): Shared) -> Response {
+    match Certificates::new(context.remote.access.directory()).authority() {
+        Ok(certificate) => (
+            [
+                (header::CONTENT_TYPE, "application/x-x509-ca-cert"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"daemon.crt\"",
+                ),
+            ],
+            certificate.to_vec(),
+        )
+            .into_response(),
+        Err(error) => {
+            warn!(%error, "could not read the certificate");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 async fn asset(kind: &'static str, text: &'static str) -> impl IntoResponse {
@@ -282,11 +368,8 @@ fn announce(name: &str) {
 }
 
 async fn status(State(context): Shared) -> Json<Value> {
-    let status = *context.remote.status.borrow();
     Json(json!({
         "name": context.remote.name,
-        "face": status.face,
-        "muted": status.muted,
     }))
 }
 
@@ -295,24 +378,11 @@ async fn control(context: &Context, command: ControlCommand) -> Response {
     if context.remote.controls.send((command, done)).await.is_err() || finished.await.is_err() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "o Daemon está encerrando");
     }
-    Json(json!({ "muted": context.remote.status.borrow().muted })).into_response()
+    Json(json!({})).into_response()
 }
 
 async fn stop(State(context): Shared) -> Response {
     control(&context, ControlCommand::Stop).await
-}
-
-async fn microphone(State(context): Shared) -> Response {
-    control(&context, ControlCommand::Toggle).await
-}
-
-async fn leave(State(context): Shared, headers: HeaderMap) -> Response {
-    if let Some(key) = key(&headers)
-        && let Err(error) = context.remote.access.forget(key)
-    {
-        return refuse(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
-    ([(header::SET_COOKIE, cookie("", 0))], Json(json!({}))).into_response()
 }
 
 /// Receives speech or text, and sends the answer while it is being made, one
@@ -341,7 +411,11 @@ async fn ask(State(context): Shared, headers: HeaderMap, body: Bytes) -> Respons
         }
     };
     let (reply, pieces) = mpsc::channel(PIECES);
-    let request = RemoteRequest { input, reply };
+    let request = RemoteRequest {
+        input,
+        continues: headers.contains_key(CONTINUES),
+        reply,
+    };
     match tokio::time::timeout(BUSY, context.remote.requests.send(request)).await {
         Ok(Ok(())) => {}
         _ => {

@@ -15,7 +15,7 @@ sudo systemctl enable --now ollama
 
 Sem placa da NVIDIA, use o pacote `ollama` no lugar de `ollama-cuda`.
 
-O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1 GB de voz e 2,5 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar.
+O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1,4 GB de voz e 2,5 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar.
 
 Depois disso, o Daemon inicia com a sessão gráfica. Procure "Daemon" no menu de aplicativos para abri-lo; o mesmo ícone tem as opções de ligar ou desligar o microfone e de encerrar.
 
@@ -57,8 +57,10 @@ sudo ufw allow from 192.168.0.0/24 to any port 8443 proto tcp
 
 Depois, clique com o botão direito no ícone do Daemon e escolha **Conectar outro aparelho** (ou use `daemond connect`). Aponte a câmera do celular para o código. Na primeira vez, o navegador avisa que a conexão não é particular: é o certificado feito pelo seu computador, e pode continuar.
 
-- Toque no rosto para falar; ele percebe quando você termina. Também dá para escrever.
-- A resposta toca no aparelho. Ações arriscadas mostram os botões Confirmar e Cancelar.
+- Para o aviso não voltar, siga a página que aparece depois de conectar: ela instala o certificado do seu computador, uma única vez.
+- Toque no orbe para começar e converse normalmente. Para interromper, é só falar por cima ou tocar no orbe.
+- O botão do microfone desliga só a escuta: a resposta continua até o fim. Também dá para escrever.
+- Ações arriscadas mostram os botões Confirmar e Cancelar.
 - `daemond devices` lista os aparelhos, e `daemond disconnect` desconecta todos.
 
 Quem tem um aparelho conectado controla o computador. Só conecte os seus, e não use em redes públicas.

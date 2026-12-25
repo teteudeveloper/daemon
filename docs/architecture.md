@@ -9,7 +9,7 @@ O Daemon usa arquitetura hexagonal: o núcleo define contratos e os adaptadores 
 | `daemon-domain` | tipos, estados, contratos, aprovação de ações e normalização de texto | em uso |
 | `daemon-config` | configuração, dicionário de pronúncia e pastas XDG | em uso |
 | `daemond` | montagem e ponto de entrada | escuta, confirma, executa e responde |
-| `daemon-speech` | voz com Kokoro; transcrição com Whisper | em uso |
+| `daemon-speech` | voz com Supertonic ou Kokoro; transcrição com Whisper | em uso |
 | `daemon-web` | página e servidor para outros aparelhos da rede | em uso |
 | `daemon-audio` | reprodução, captura e detecção de fala com Silero | em uso |
 | `daemon-actions` | ferramentas, comando livre, pacotes e auditoria | em uso |
@@ -127,7 +127,7 @@ Para ouvir a voz (a feature `dev-text` não faz parte do produto):
 
 ```
 cargo run -p daemond --features dev-text -- voice-test
-cargo run -p daemond --features dev-text -- voice-test --voice pf_dora
+cargo run -p daemond --features dev-text -- voice-test --voice F2
 cargo run -p daemond --features dev-text -- say "São 14:30, senhor Carlos."
 ```
 

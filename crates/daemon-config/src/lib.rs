@@ -129,7 +129,9 @@ mod tests {
         let slower = Config::parse("[assistant]\nanswer_after_seconds = 4").unwrap();
         assert_eq!(slower.assistant.answer_after_seconds, 4.0);
         assert_eq!(config.tts.voices["pt-BR"], "pm_santa");
-        assert_eq!(config.tts.voices["en"], "af_heart");
+        // Set for one language, and the others follow it.
+        assert_eq!(config.tts.matching_voices()["en"], "am_michael");
+        assert!(!config.tts.is_supertonic() && !config.tts.is_feminine());
     }
 
     #[test]

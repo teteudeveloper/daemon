@@ -1,10 +1,4 @@
-use std::{
-    collections::HashMap,
-    fmt::Display,
-    fs,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{collections::HashMap, fs, path::PathBuf, time::Instant};
 
 use async_trait::async_trait;
 use daemon_domain::{
@@ -13,21 +7,18 @@ use daemon_domain::{
     speech::{TextToSpeech, TtsError, VoiceId},
 };
 use ort::{environment::Environment, session::Session, value::Tensor};
-use tokio::sync::{mpsc, oneshot};
 use tracing::debug;
 
 use crate::{
     chunks::split,
     phonemes::{Accent, phonemize},
+    synthesizer::{Synthesize, Synthesizer, failed, open, unknown},
     vocabulary::token,
-    worker::Worker,
 };
 
 const SAMPLE_RATE: u32 = 24_000;
 /// Each voice has one style vector for every possible number of tokens.
 const STYLE_SIZE: usize = 256;
-/// Sentences waiting for synthesis; more than this only wastes work if cancelled.
-const QUEUE: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KokoroSettings {
@@ -39,18 +30,8 @@ pub struct KokoroSettings {
     pub threads: usize,
 }
 
-/// Keeps the model loaded in a thread of its own, away from the async runtime.
 #[derive(Debug)]
-pub struct Kokoro {
-    worker: Worker<Request>,
-}
-
-#[derive(Debug)]
-struct Request {
-    text: SpeakableText,
-    voice: VoiceId,
-    reply: oneshot::Sender<Result<AudioClip, TtsError>>,
-}
+pub struct Kokoro(Synthesizer);
 
 impl Kokoro {
     /// Returns when the model is loaded and ready to speak.
@@ -58,23 +39,9 @@ impl Kokoro {
         environment: Environment,
         settings: KokoroSettings,
     ) -> Result<Self, TtsError> {
-        let (ready, loaded) = oneshot::channel();
-        let worker = Worker::spawn("kokoro", QUEUE, move |queue| {
-            match Engine::load(&environment, settings) {
-                Ok(engine) => {
-                    if ready.send(Ok(())).is_ok() {
-                        serve(engine, queue);
-                    }
-                }
-                Err(error) => {
-                    // Nobody is waiting if the caller gave up loading.
-                    let _ = ready.send(Err(error));
-                }
-            }
-        })
-        .map_err(failed)?;
-        loaded.await.map_err(|_| stopped())??;
-        Ok(Self { worker })
+        Synthesizer::start("kokoro", move || Engine::load(&environment, settings))
+            .await
+            .map(Self)
     }
 }
 
@@ -85,25 +52,7 @@ impl TextToSpeech for Kokoro {
         text: &SpeakableText,
         voice: &VoiceId,
     ) -> Result<AudioClip, TtsError> {
-        let (reply, answer) = oneshot::channel();
-        let request = Request {
-            text: text.clone(),
-            voice: voice.clone(),
-            reply,
-        };
-        self.worker.send(request).await.map_err(|_| stopped())?;
-        answer.await.map_err(|_| stopped())?
-    }
-}
-
-fn serve(mut engine: Engine, mut queue: mpsc::Receiver<Request>) {
-    while let Some(request) = queue.blocking_recv() {
-        // Speech that was interrupted no longer needs to be synthesized.
-        if request.reply.is_closed() {
-            continue;
-        }
-        let result = engine.synthesize(request.text.as_str(), &request.voice);
-        let _ = request.reply.send(result);
+        self.0.synthesize(text, voice).await
     }
 }
 
@@ -130,30 +79,6 @@ impl Engine {
             voices: HashMap::new(),
             settings,
         })
-    }
-
-    fn synthesize(&mut self, text: &str, voice: &VoiceId) -> Result<AudioClip, TtsError> {
-        let accent = Accent::of_voice(&voice.0).ok_or_else(|| unknown(voice))?;
-        self.ensure_voice(voice)?;
-
-        let started = Instant::now();
-        let phonemes = phonemize(text, accent)?;
-        let phonemized = started.elapsed();
-        let mut samples = Vec::new();
-        for chunk in split(&phonemes) {
-            samples.extend(self.infer(&chunk, voice)?);
-        }
-        // Playing it faster raises the whole voice, and it was made slower by as
-        // much. Nothing is lost, unlike when a finished voice is processed.
-        let sample_rate = (f64::from(SAMPLE_RATE) * self.settings.pitch).round() as u32;
-        let clip = AudioClip::new(samples, sample_rate).map_err(failed)?;
-        debug!(
-            ?phonemized,
-            total = ?started.elapsed(),
-            audio = ?clip.duration(),
-            "sentence synthesized"
-        );
-        Ok(clip)
     }
 
     fn infer(&mut self, phonemes: &str, voice: &VoiceId) -> Result<Vec<f32>, TtsError> {
@@ -207,12 +132,30 @@ impl Engine {
     }
 }
 
-fn open(environment: &Environment, model: &Path, threads: usize) -> ort::Result<Session> {
-    Session::builder(environment)?
-        .with_intra_threads(threads)?
-        // Idle threads would otherwise spin and burn CPU between sentences.
-        .with_config_entry("session.intra_op.allow_spinning", "0")?
-        .commit_from_file(model)
+impl Synthesize for Engine {
+    fn synthesize(&mut self, text: &str, voice: &VoiceId) -> Result<AudioClip, TtsError> {
+        let accent = Accent::of_voice(&voice.0).ok_or_else(|| unknown(voice))?;
+        self.ensure_voice(voice)?;
+
+        let started = Instant::now();
+        let phonemes = phonemize(text, accent)?;
+        let phonemized = started.elapsed();
+        let mut samples = Vec::new();
+        for chunk in split(&phonemes) {
+            samples.extend(self.infer(&chunk, voice)?);
+        }
+        // Playing it faster raises the whole voice, and it was made slower by as
+        // much. Nothing is lost, unlike when a finished voice is processed.
+        let sample_rate = (f64::from(SAMPLE_RATE) * self.settings.pitch).round() as u32;
+        let clip = AudioClip::new(samples, sample_rate).map_err(failed)?;
+        debug!(
+            ?phonemized,
+            total = ?started.elapsed(),
+            audio = ?clip.duration(),
+            "sentence synthesized"
+        );
+        Ok(clip)
+    }
 }
 
 fn run(
@@ -237,18 +180,6 @@ fn read_floats(bytes: &[u8]) -> Vec<f32> {
         .iter()
         .map(|bytes| f32::from_le_bytes(*bytes))
         .collect()
-}
-
-fn failed(error: impl Display) -> TtsError {
-    TtsError::Failed(error.to_string())
-}
-
-fn stopped() -> TtsError {
-    TtsError::Failed("o sintetizador parou".to_owned())
-}
-
-fn unknown(voice: &VoiceId) -> TtsError {
-    TtsError::UnknownVoice(voice.0.clone())
 }
 
 #[cfg(test)]

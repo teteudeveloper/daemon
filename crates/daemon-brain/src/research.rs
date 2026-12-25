@@ -21,6 +21,18 @@ pub fn query(request: &str) -> Option<String> {
             r"\b(?:noticias?|novidades|manchetes?|cotacao|cotacoes|dolar|euro|bitcoin|ethereum|ibovespa|selic|placar|campeonato|brasileirao|quem (?:ganhou|venceu|lidera)|quanto (?:foi|ficou|esta|ta) o jogo|(?:proximo|ultimo) jogo|quem e o (?:atual )?(?:presidente|governador|prefeito|tecnico|ceo)|(?:ultima|nova|atual) versao|versao (?:mais (?:nova|recente)|atual)|mais recentes?|foi lancad\w+|(?:ja )?lancou|lancamentos?|quando (?:sai|lanca|estreia|vai sair)|(?:que|o que) (?:esta |ta )?(?:acontec\w+|rolando)|quanto (?:custa|ta custando|esta custando)|qual o preco|preco d[aeo])\b",
         )
     });
+    // Places, people and history, which a small model gets wrong.
+    static FACTS: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:quem (?:foi|era)|onde fica|(?:a|qual a) historia d[aeo]s?|(?:fal\w+|cont\w+|sab\w+|diz\w*|explic\w+) (?:\w+ ){0,3}sobre)\b",
+        )
+    });
+    // Those are known, and the internet knows nothing about them.
+    static PERSONAL: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:sobre voce|eu|mim|meus?|minhas?|nosso|nossa|isso|ele|ela|teteu\w*|aurora|nimbus|computador)\b",
+        )
+    });
     // These are about the computer, or have a tool of their own.
     static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -29,7 +41,8 @@ pub fn query(request: &str) -> Option<String> {
     });
     let folded = fold(request);
     let asked = ASKED.is_match(&folded);
-    if !asked && (!RECENT.is_match(&folded) || ELSEWHERE.is_match(&folded)) {
+    let is_fact = FACTS.is_match(&folded) && !PERSONAL.is_match(&folded);
+    if !asked && (!(RECENT.is_match(&folded) || is_fact) || ELSEWHERE.is_match(&folded)) {
         return None;
     }
     let query = without_order(request);
@@ -48,7 +61,7 @@ pub fn query(request: &str) -> Option<String> {
 fn without_order(request: &str) -> String {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"(?i)^(?:(?:você |voce )?(?:pode |consegue )?(?:pesquis\w+|procur\w+|busc\w+)(?: (?:aí|ai|pra mim|para mim))*(?: (?:na|no) (?:internet|web|google))?(?: (?:pra mim|para mim))?(?: (?:sobre|por))?)[ ,:]+",
+            r"(?i)^(?:(?:você |voce )?(?:pode |consegue )?(?:pesquis\w+|procur\w+|busc\w+)(?: (?:aí|ai|pra mim|para mim))*(?: (?:na|no) (?:internet|web|google))?(?: (?:pra mim|para mim))?(?: (?:sobre|por))?|(?:(?:você|voce|me|pode|o que) )*(?:fal|cont|sab|diz|explic)\w*(?: \w+){0,3}? sobre)[ ,:]+",
         )
     });
     ORDER
@@ -70,6 +83,10 @@ mod tests {
                 "quem ganhou o Oscar",
             ),
             ("E o euro?", "E o euro"),
+            ("Me fala um pouco sobre o Pelourinho.", "o Pelourinho"),
+            ("O que você sabe sobre buracos negros?", "buracos negros"),
+            ("Quem foi Santos Dumont?", "Quem foi Santos Dumont"),
+            ("Onde fica Gramado?", "Onde fica Gramado"),
             ("Pesquisa sobre buracos negros", "buracos negros"),
             (
                 "Quais são as notícias de hoje?",
@@ -93,6 +110,9 @@ mod tests {
             "Como está a bateria?",
             "Pesquisa isso",
             "Me conta uma piada",
+            "O que você sabe sobre mim?",
+            "Me conta uma história sobre o meu dia",
+            "Quem é você?",
         ] {
             assert_eq!(query(request), None, "{request}");
         }

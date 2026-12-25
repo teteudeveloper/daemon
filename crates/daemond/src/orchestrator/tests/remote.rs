@@ -6,7 +6,11 @@ impl Room {
     /// Asks from another device, without waiting for the answer.
     async fn send_remote(&self, input: RemoteInput) -> mpsc::Receiver<RemoteEvent> {
         let (reply, events) = mpsc::channel(64);
-        let request = RemoteRequest { input, reply };
+        let request = RemoteRequest {
+            input,
+            continues: true,
+            reply,
+        };
         self.remote.send(request).await.unwrap();
         events
     }
@@ -107,6 +111,12 @@ async fn an_answer_can_be_given_up() {
     let received = collect(events).await;
     assert_eq!(received, ["heard conta uma piada", "silence", "done None"]);
     *room.model.delay.lock().unwrap() = Duration::ZERO;
+    // Whoever cut in was only completing it.
+    assert_eq!(
+        room.write("de papagaio").await[0],
+        "heard conta uma piada de papagaio"
+    );
+    room.wait(1).await;
     assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
 }
 

@@ -55,6 +55,7 @@ toml = "1.2.3"
 toml_edit = "0.25"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-normalization = "0.1"
 url = "2.5"
 wayland-client = "0.31.15"
 whisper-rs = { version = "0.16.0", features = ["tracing_backend"] }

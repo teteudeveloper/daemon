@@ -7,7 +7,7 @@ use std::{
 use daemon_domain::{approval::ConfirmationRules, language::Language};
 use url::{Host, Url};
 
-use crate::{Config, Problem};
+use crate::{Config, Problem, schema::is_supertonic};
 
 /// Hard ceiling of tool calls per request, set by the specification.
 const MAX_TOOL_CALLS: u64 = 6;
@@ -145,6 +145,7 @@ fn check_stt(config: &Config, problems: &mut Problems) {
 fn check_tts(config: &Config, problems: &mut Problems) {
     problems.range("tts.speed", config.tts.speed, 0.5..=2.0);
     problems.range("tts.pitch", config.tts.pitch, 0.8..=1.3);
+    problems.range("tts.steps", config.tts.steps, 2..=30);
     for (tag, voice) in &config.tts.voices {
         let field = format!("tts.voices.{tag}");
         // Kokoro names voices as language letter, gender letter, underscore, name.
@@ -167,7 +168,9 @@ fn check_tts(config: &Config, problems: &mut Problems) {
                     && name.chars().all(|c| c.is_ascii_alphanumeric())
             })
         });
-        if !well_formed || !voice.starts_with(prefixes) {
+        // The ones from Supertonic speak every language.
+        let is_known = is_supertonic(voice) || (well_formed && voice.starts_with(prefixes));
+        if !is_known {
             problems.add(field, format!("\"{voice}\" não é uma voz desse idioma"));
         }
     }

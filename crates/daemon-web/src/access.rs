@@ -158,13 +158,6 @@ impl Access {
         self.devices().iter().any(|device| device.digest == digest)
     }
 
-    pub(crate) fn forget(&self, key: &str) -> Result<(), AccessError> {
-        let digest = fingerprint(key);
-        let mut devices = self.devices();
-        devices.retain(|device| device.digest != digest);
-        self.store(&devices)
-    }
-
     /// Disconnects every device.
     pub fn forget_all(&self) -> Result<(), AccessError> {
         *self.code() = None;
@@ -242,15 +235,5 @@ pub(crate) mod tests {
             assert!(access.pair("AAAAAAAA", "x").is_err());
         }
         assert!(access.pair(&code, "x").is_err());
-    }
-
-    #[test]
-    fn a_device_can_leave() {
-        let access = access("leave");
-        let pair = || access.pair(&access.invite().unwrap(), "x").unwrap();
-        let (first, second) = (pair(), pair());
-        access.forget(&first).unwrap();
-        assert!(!access.allows(&first) && access.allows(&second));
-        fs::remove_dir_all(access.directory()).unwrap();
     }
 }
