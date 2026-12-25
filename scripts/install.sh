@@ -53,6 +53,12 @@ install -Dm644 packaging/daemon.svg "$ICON"
 mkdir -p "$(dirname "$DESKTOP")"
 sed "s|@BIN@|$BIN|" packaging/daemon.desktop >"$DESKTOP"
 refresh_icons
+# Only where COSMIC has the same plugin, and never over one the user made.
+if [[ -x "$COSMIC_LAUNCHER/desktop-entries" && -f "$COSMIC_LAUNCHER/plugin.ron" ]] &&
+    { [[ ! -e "$LAUNCHER" ]] || grep -qs Daemon "$LAUNCHER/desktop-entries"; }; then
+    install -Dm755 -t "$LAUNCHER" packaging/launcher/desktop-entries
+    install -Dm644 -t "$LAUNCHER" "$COSMIC_LAUNCHER/plugin.ron"
+fi
 
 model="$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config/daemon.toml)"
 if ! command -v ollama >/dev/null || ! ollama list >/dev/null 2>&1; then

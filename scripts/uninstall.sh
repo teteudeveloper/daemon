@@ -26,6 +26,10 @@ rm -f "$BIN/daemond" "$BIN/daemon-orb" "$DESKTOP" "$ICON"
 if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
     rm -rf "$XDG_RUNTIME_DIR/daemon"
 fi
+if grep -qs Daemon "$LAUNCHER/desktop-entries"; then
+    rm -f "$LAUNCHER/desktop-entries" "$LAUNCHER/plugin.ron"
+    rmdir --ignore-fail-on-non-empty "$LAUNCHER"
+fi
 refresh_icons
 echo "Daemon removido."
 
