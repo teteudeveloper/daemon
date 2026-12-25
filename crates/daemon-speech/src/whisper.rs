@@ -21,6 +21,9 @@ use crate::worker::Worker;
 
 /// Plenty for the first words, where the name is.
 const WAKE_TOKENS: i32 = 64;
+/// The prompt can use up to half of the space for text, and each piece of an
+/// unusual name takes about three letters.
+const MAX_VOCABULARY: usize = 550;
 const SAMPLE_RATE: u32 = 16_000;
 const QUEUE: usize = 4;
 /// Whisper refuses audio shorter than one second, so silence completes it.
@@ -132,6 +135,7 @@ impl Models {
             pass: SttPass::Wake,
             default_language: language.clone(),
             assistant_name: None,
+            vocabulary: "".into(),
         };
         let positions = encoder_positions(Duration::ZERO);
         for model in [&mut self.wake, &mut self.main] {
@@ -311,7 +315,7 @@ fn run(
         params.set_max_tokens(WAKE_TOKENS);
     }
     if let Some(name) = &hint.assistant_name {
-        params.set_initial_prompt(&prompt(name));
+        params.set_initial_prompt(&prompt(name, &hint.vocabulary));
     }
     state.full(params, samples).map_err(failed)?;
 
@@ -326,9 +330,14 @@ fn run(
 
 /// Introduces the name in a sentence. A bare word makes the model assume it was
 /// already transcribed and leave it out.
-fn prompt(name: &str) -> String {
+fn prompt(name: &str, vocabulary: &str) -> String {
+    let mut text = format!("O nome do assistente é {name}.");
+    if !vocabulary.is_empty() {
+        let end = vocabulary.floor_char_boundary(MAX_VOCABULARY);
+        text.push_str(&format!(" Ele conhece {}.", &vocabulary[..end]));
+    }
     // The library aborts on a null byte.
-    format!("O nome do assistente é {}.", name.replace('\0', ""))
+    text.replace('\0', "")
 }
 
 fn failed(error: whisper_rs::WhisperError) -> SttError {

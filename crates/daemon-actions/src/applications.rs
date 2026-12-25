@@ -20,7 +20,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use self::{catalog::Catalog, entry::Entry};
+pub(crate) use self::catalog::Catalog;
+use self::entry::Entry;
 use crate::{
     Runner, invalid, parse,
     running::{self, Identity},

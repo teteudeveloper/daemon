@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    fs, io,
     sync::{Arc, Mutex},
 };
 
@@ -9,15 +10,17 @@ use anyhow::{Context, Result};
 use daemon_actions::{
     Boundaries, CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile,
     OpenApplication, OpenFile, Power, RemovePackage, RenameFile, RunCommand, RunFile, RunShell,
-    Sandbox, SystemInfo, SystemRunner, TrashFile, Volume,
+    Sandbox, SystemInfo, SystemRunner, TrashFile, Volume, describe_computer,
+    installed_applications,
 };
 use daemon_audio::Speaker;
-use daemon_brain::Ollama;
+use daemon_brain::{Ollama, prompt::Background};
 use daemon_config::{Config, XdgPaths, load_pronunciations};
 use daemon_domain::{action::Tool, language::Language, normalize::Normalizer, speech::VoiceId};
 use daemon_ipc::Corner;
 use daemon_speech::{Kokoro, KokoroSettings, Whisper, WhisperSettings};
 use ort::environment::Environment;
+use tracing::warn;
 
 use crate::voice::Voice;
 
@@ -92,8 +95,6 @@ pub fn boundaries(config: &Config, paths: &XdgPaths) -> Boundaries {
     )
 }
 
-/// Every tool that acts on the system. The ones about the assistant itself
-/// belong to the orchestrator.
 /// Where the indicator goes.
 pub fn corner(config: &Config) -> Result<Corner> {
     serde_json::from_value(serde_json::json!(config.indicator.corner)).context("indicator.corner")
@@ -108,6 +109,24 @@ pub fn sandbox(config: &Config, paths: &XdgPaths) -> Sandbox {
     }
 }
 
+/// What the assistant knows about the user and the computer from the start.
+pub fn background(paths: &XdgPaths) -> Background {
+    let file = paths.profile_file();
+    let profile = fs::read_to_string(&file).unwrap_or_else(|error| {
+        if error.kind() != io::ErrorKind::NotFound {
+            warn!(%error, file = %file.display(), "could not read the profile");
+        }
+        String::new()
+    });
+    Background {
+        profile,
+        computer: describe_computer(),
+        programs: installed_applications(),
+    }
+}
+
+/// Every tool that acts on the system. The ones about the assistant itself
+/// belong to the orchestrator.
 pub fn tools(boundaries: &Boundaries, sandbox: &Sandbox) -> Vec<Arc<dyn Tool>> {
     let runner = || Arc::clone(&sandbox.runner);
     let boundaries = || boundaries.clone();

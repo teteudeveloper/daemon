@@ -65,11 +65,12 @@ impl Microphone {
         environment: Environment,
         vad_model: PathBuf,
         runtime: PathBuf,
+        mode: InputMode,
     ) -> Result<(Self, mpsc::Receiver<SpeechEvent>), AudioError> {
         let detector = VoiceDetector::load(&environment, &vad_model)?;
         let (events, receiver) = mpsc::channel(QUEUE);
         let controls = Arc::new(Controls {
-            mode: AtomicU8::new(encode(InputMode::Listening)),
+            mode: AtomicU8::new(encode(mode)),
             discarded: Mutex::default(),
             level: AtomicU32::new(0),
             closed: AtomicBool::new(false),

@@ -3,19 +3,21 @@ mod memories;
 
 use std::{
     collections::HashMap,
+    fs, io,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use anyhow::{Result, bail};
-use daemon_actions::{AuditEntry, AuditLog, Stage, today};
+use daemon_actions::{AuditEntry, AuditLog, CloseApplication, OpenApplication, Stage, today};
 use daemon_brain::{
     agent::{Agent, Progress, Step, Turn},
     commands,
     controls::{self, Control},
     history::History,
-    prompt,
+    noise::is_noise,
+    prompt::{self, Background},
 };
 use daemon_config::{Config, load_pronunciations};
 use daemon_domain::{
@@ -43,7 +45,7 @@ use tokio::{
 };
 use tracing::{debug, error, info, warn};
 
-use self::interruption::{Ears, Interruption};
+use self::interruption::{Called, Ears, Interruption, is_echo};
 use crate::{
     commands::request as tool_request, control::ControlRequest, forget::ForgetEverythingTool,
     pronounce::PronounceTool, rename::RenameTool, session, voice::Voice,
@@ -67,6 +69,12 @@ const MODEL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Shorter than the time the server keeps it.
 const MODEL_STAYS: Duration = Duration::from_secs(25 * 60);
 
+/// The title is polite now and then, and tiresome in every sentence.
+const TITLE_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// How the model offers more help at the end of an answer.
+const OFFERS: &[&str] = &["se quiser", "se precisar", "posso ajudar"];
+
 /// Everything the orchestrator puts to work.
 pub struct Parts {
     pub voice: Voice,
@@ -84,6 +92,11 @@ pub struct Parts {
     pub dictionary: PathBuf,
     /// What the indicator shows.
     pub status: Arc<watch::Sender<Status>>,
+    /// What the indicator, the menu and other programs ask for.
+    pub controls: mpsc::Receiver<ControlRequest>,
+    pub background: Background,
+    /// Exists while the microphone was turned off by the user.
+    pub muted_file: PathBuf,
 }
 
 /// Decides what to do with everything that is heard.
@@ -122,6 +135,15 @@ pub struct Orchestrator {
     /// Speech that began earlier answers nothing that was said since.
     listening_since: Instant,
     unnamed_requests: u32,
+    controls: mpsc::Receiver<ControlRequest>,
+    /// Asked for while speaking, which it stopped doing because of that.
+    urgent: Option<ControlCommand>,
+    background: Background,
+    /// See [`SttHint::vocabulary`].
+    vocabulary: Arc<str>,
+    muted_file: PathBuf,
+    last_title: Option<Instant>,
+    quitting: bool,
 }
 
 #[derive(Debug)]
@@ -197,6 +219,9 @@ impl Orchestrator {
             config_file,
             dictionary,
             status,
+            controls,
+            background,
+            muted_file,
         } = parts;
         // The ones about the assistant itself are only for the fixed rules.
         let specs = tools.iter().map(|tool| tool.spec()).collect();
@@ -207,6 +232,9 @@ impl Orchestrator {
         tools.push(Arc::new(PronounceTool {
             dictionary: dictionary.clone(),
         }));
+        let mut vocabulary = config.stt.vocabulary.clone();
+        vocabulary.extend(background.programs.iter().cloned());
+        let vocabulary = vocabulary.join(", ");
         Ok(Self {
             voice,
             stt,
@@ -239,18 +267,35 @@ impl Orchestrator {
             heard: None,
             listening_since: now(),
             unnamed_requests: 0,
+            controls,
+            urgent: None,
+            vocabulary: vocabulary.into(),
+            background,
+            muted_file,
+            last_title: None,
+            quitting: false,
         })
     }
 
-    /// Runs until one of the sources ends.
-    pub async fn run(&mut self, controls: &mut mpsc::Receiver<ControlRequest>) -> Result<()> {
+    /// Runs until someone closes it. Fails if one of the sources ends.
+    pub async fn run(&mut self) -> Result<()> {
         self.prepare_model();
-        loop {
+        if self.muted_file.exists() {
+            self.mute();
+        } else {
+            self.enter(AssistantState::Idle);
+            self.publish();
+        }
+        while !self.quitting {
+            if let Some(command) = self.urgent.take() {
+                self.on_control(command).await;
+                continue;
+            }
             // An answer that began in time is waited for, even past the deadline.
             let deadline = self.deadline().filter(|_| self.heard.is_none());
             tokio::select! {
                 biased;
-                control = controls.recv() => match control {
+                control = self.controls.recv() => match control {
                     Some((command, done)) => {
                         self.on_control(command).await;
                         // The requester may have given up waiting.
@@ -265,6 +310,7 @@ impl Orchestrator {
                 () = sleep_until(deadline) => self.on_deadline().await,
             }
         }
+        Ok(())
     }
 
     /// Answers a written request, for development. Returns whether it was left
@@ -299,9 +345,18 @@ impl Orchestrator {
         if state != self.state {
             debug!(from = ?self.state, to = ?state, "state changed");
             self.state = state;
-            self.status
-                .send_modify(|status| status.face = session::face(&state));
+            self.publish();
         }
+    }
+
+    fn publish(&self) {
+        let face = session::face(&self.state);
+        self.status.send_modify(|status| status.face = face);
+    }
+
+    /// Everything said is a request, without calling by the name.
+    fn is_open(&self) -> bool {
+        !self.config.wake.name_required
     }
 
     /// Shows that something went wrong.
@@ -312,34 +367,47 @@ impl Orchestrator {
     async fn on_control(&mut self, command: ControlCommand) {
         let muted = self.state == AssistantState::Muted;
         match command {
-            ControlCommand::Mute if !muted => self.mute(),
-            ControlCommand::Unmute if muted => {
-                info!("listening again");
-                self.enter(AssistantState::Idle);
-                let user = &self.config.assistant.address_user_as;
-                let text = format!("Voltei a ouvir, {user}.");
-                self.say(&text).await;
-            }
+            ControlCommand::Mute | ControlCommand::Toggle if !muted => self.mute(),
+            // The eyes open, which says enough.
+            ControlCommand::Unmute | ControlCommand::Toggle if muted => self.unmute(),
+            ControlCommand::Quit => self.quitting = true,
             // Someone just opened the application.
             ControlCommand::Greet if self.pending.is_none() => {
-                self.enter(AssistantState::Idle);
-                let user = &self.config.assistant.address_user_as;
-                let name = &self.config.assistant.name;
-                let text = format!("Olá, {user}. Estou ouvindo. É só me chamar de {name}.");
+                if muted {
+                    self.unmute();
+                }
+                let text = format!("Olá, {}.", self.title());
                 self.respond(&text).await;
             }
             _ => {}
         }
     }
 
+    fn unmute(&mut self) {
+        info!("listening again");
+        if let Err(error) = fs::remove_file(&self.muted_file)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            warn!(%error, "could not forget that the microphone was off");
+        }
+        self.input.set_mode(InputMode::Listening);
+        self.listening_since = now();
+        self.enter(AssistantState::Idle);
+    }
+
     /// Releases the microphone and gives up on whatever was pending.
     fn mute(&mut self) {
         info!("microphone released");
+        self.urgent = None;
         self.pending = None;
         self.turn = None;
         self.heard = None;
         self.input.set_mode(InputMode::Released);
         self.enter(AssistantState::Muted);
+        // So that it does not listen again just because the computer restarted.
+        if let Err(error) = fs::write(&self.muted_file, "") {
+            warn!(%error, "could not remember that the microphone is off");
+        }
     }
 
     async fn on_deadline(&mut self) {
@@ -442,6 +510,7 @@ impl Orchestrator {
     async fn accept(&mut self, clip: AudioClip) -> bool {
         let accepted = match self.state {
             AssistantState::AwaitingConfirmation { .. } | AssistantState::FollowUp { .. } => true,
+            _ if self.is_open() => true,
             _ => self.is_called(clip).await,
         };
         if accepted {
@@ -477,6 +546,7 @@ impl Orchestrator {
             pass,
             default_language: Language::from_tag(&self.config.assistant.default_language),
             assistant_name: Some(self.config.assistant.name.clone()),
+            vocabulary: Arc::clone(&self.vocabulary),
         }
     }
 
@@ -486,12 +556,17 @@ impl Orchestrator {
             self.enter(AssistantState::Transcribing);
         }
         let (request, was_named) = self.understand(clip, draft).await;
+        // Without the name, a leftover of its own voice would become a request,
+        // and it would talk to itself.
+        let itself = self.is_open() && !was_named && is_echo(&request, &self.voice.saying());
 
         match previous {
             AssistantState::AwaitingConfirmation { .. } => {
                 self.on_reply(&request, at).await;
             }
-            AssistantState::FollowUp { .. } if request.is_empty() && !was_named => {
+            AssistantState::FollowUp { .. }
+                if itself || (is_noise(&request, true) && !was_named) =>
+            {
                 self.enter(previous);
             }
             AssistantState::FollowUp { .. } => {
@@ -501,6 +576,14 @@ impl Orchestrator {
                     self.unnamed_requests + 1
                 };
                 self.on_request(&request).await;
+            }
+            _ if self.is_open() && !was_named => {
+                if itself || is_noise(&request, false) {
+                    debug!("nothing was asked");
+                    self.enter(AssistantState::Idle);
+                } else {
+                    self.on_request(&request).await;
+                }
             }
             // The first model heard the name, but the better one did not.
             _ if !was_named => {
@@ -520,7 +603,12 @@ impl Orchestrator {
         self.enter(AssistantState::Transcribing);
         self.unnamed_requests = 0;
         let (request, was_named) = self.understand(clip, draft).await;
-        if was_named || controls::recognize(&request) == Some(Control::Stop) {
+        if self.is_open() && !was_named && is_noise(&request, false) {
+            self.follow_up();
+        } else if self.is_open()
+            || was_named
+            || controls::recognize(&request) == Some(Control::Stop)
+        {
             self.on_request(&request).await;
         } else {
             // It already did the most important, which was to be quiet.
@@ -556,14 +644,21 @@ impl Orchestrator {
         };
         let named = second_look(&self.config, &self.matcher).find(&text);
         let was_named = named.is_some();
-        (named.map_or(text, |found| found.request), was_named)
+        let request = match named {
+            Some(found) if controls::closes_who_was_named(&found.request) => {
+                "encerra o assistente".to_owned()
+            }
+            Some(found) => found.request,
+            None => text,
+        };
+        (request, was_named)
     }
 
     async fn on_request(&mut self, request: &str) {
         self.enter(AssistantState::Thinking);
         let user = self.config.assistant.address_user_as.clone();
         if request.is_empty() {
-            self.respond(&format!("Pois não, {user}?")).await;
+            self.respond("Oi, pode falar.").await;
             return;
         }
         // The conversation may have ended while the microphone was in use.
@@ -576,11 +671,15 @@ impl Orchestrator {
                     .await;
             }
             Some(Control::StopListening) => {
-                self.say(&format!(
-                    "Certo, {user}. Vou parar de ouvir até que o microfone seja reativado."
-                ))
-                .await;
+                self.say("Certo, microfone desligado.").await;
                 self.mute();
+            }
+            Some(Control::Quit) => {
+                self.say("Até logo.").await;
+                self.quitting = true;
+            }
+            Some(Control::Introduce) => {
+                self.respond(&introduction(&user)).await;
             }
             Some(Control::Stop) => self.follow_up(),
             Some(Control::Remember { what }) => self.remember(what).await,
@@ -617,6 +716,13 @@ impl Orchestrator {
         };
         let turn = Turn::with_call(request, call);
         match self.attempt(name, args).await {
+            // Badly transcribed names are easier for the model, which knows what
+            // is installed. Nothing was done yet.
+            Attempt::Done(Report { result: Err(_), .. })
+                if is_about_application(name) && !self.is_interrupted() =>
+            {
+                self.converse(Turn::new(request)).await;
+            }
             Attempt::Done(report) => self.answer(turn, name, report).await,
             Attempt::NeedsConfirmation(pending) => {
                 self.ask(pending, Request::Direct(turn)).await;
@@ -727,17 +833,24 @@ impl Orchestrator {
             events: &mut self.events,
             stt: self.stt.as_ref(),
             input: self.input.as_ref(),
+            controls: &mut self.controls,
+            open: !self.config.wake.name_required,
             voice,
             looks,
         };
         let (state, status) = (&mut self.state, &self.status);
         let title = fold(&self.config.assistant.address_user_as);
         let relay = async move {
+            let mut answered = false;
             while let Some(sentence) = sentences.recv().await {
-                // The model sometimes leaves the title alone, after the answer.
-                if fold(&sentence) == title {
+                // The model sometimes leaves the title alone, after the answer,
+                // or offers more help, which only makes it longer.
+                let folded = fold(&sentence);
+                let offers = answered && OFFERS.iter().any(|offer| folded.starts_with(offer));
+                if folded == title || offers {
                     continue;
                 }
+                answered = true;
                 if *state != AssistantState::Speaking {
                     info!(waited = ?(now() - started), "answer started");
                     *state = AssistantState::Speaking;
@@ -785,6 +898,7 @@ impl Orchestrator {
                 _ => "português do Brasil",
             },
             date: &date,
+            background: &self.background,
         })
     }
 
@@ -1082,11 +1196,22 @@ impl Orchestrator {
         }
     }
 
-    /// Adds the user's title to a short answer, where it sounds natural.
-    fn address(&self, summary: &str) -> String {
-        let user = &self.config.assistant.address_user_as;
+    /// What to call the user, noting that it was said.
+    fn title(&mut self) -> &str {
+        self.last_title = Some(now());
+        &self.config.assistant.address_user_as
+    }
+
+    /// Adds the user's title to a short answer, where it sounds natural and
+    /// was not said for a while.
+    fn address(&mut self, summary: &str) -> String {
+        let recent = self
+            .last_title
+            .is_some_and(|last| now() < last + TITLE_INTERVAL);
         match summary.strip_suffix('.') {
-            Some(sentence) if !sentence.contains(". ") => format!("{sentence}, {user}."),
+            Some(sentence) if !recent && !sentence.contains(". ") => {
+                format!("{sentence}, {}.", self.title())
+            }
             _ => summary.to_owned(),
         }
     }
@@ -1124,7 +1249,7 @@ impl Orchestrator {
 
     /// Stays available for a while without needing the name.
     fn follow_up(&mut self) {
-        if self.unnamed_requests >= MAX_UNNAMED {
+        if self.unnamed_requests >= MAX_UNNAMED && !self.is_open() {
             self.unnamed_requests = 0;
             self.enter(AssistantState::Idle);
             return;
@@ -1145,6 +1270,8 @@ impl Orchestrator {
             events: &mut self.events,
             stt: self.stt.as_ref(),
             input: self.input.as_ref(),
+            controls: &mut self.controls,
+            open: !self.config.wake.name_required,
             voice: &self.voice,
             looks,
         };
@@ -1174,6 +1301,8 @@ impl Orchestrator {
             events: &mut self.events,
             stt: self.stt.as_ref(),
             input: self.input.as_ref(),
+            controls: &mut self.controls,
+            open: !self.config.wake.name_required,
             voice: &self.voice,
             looks,
         }
@@ -1188,10 +1317,19 @@ impl Orchestrator {
     }
 
     /// Goes quiet at once and pays attention to whoever called.
-    fn interrupt(&mut self, Interruption { id, at }: Interruption) {
+    fn interrupt(&mut self, interruption: Interruption) {
         self.voice.output.stop();
         info!("interrupted");
         self.input.set_mode(InputMode::Listening);
+        let Called { id, at } = match interruption {
+            Interruption::Called(called) => called,
+            Interruption::Control(command) => {
+                self.urgent = Some(command);
+                self.heard = None;
+                self.enter(AssistantState::Idle);
+                return;
+            }
+        };
         self.listening_since = at;
         self.heard = Some(Heard {
             id,
@@ -1206,7 +1344,7 @@ impl Orchestrator {
 
     /// Someone is still talking to the assistant, so it should not speak.
     fn is_interrupted(&self) -> bool {
-        self.heard.as_ref().is_some_and(|heard| heard.interrupts)
+        self.urgent.is_some() || self.heard.as_ref().is_some_and(|heard| heard.interrupts)
     }
 
     /// What was captured until now may be the assistant itself.
@@ -1217,6 +1355,23 @@ impl Orchestrator {
         self.heard = None;
         self.listening_since = now();
     }
+}
+
+fn is_about_application(tool: &str) -> bool {
+    [OpenApplication::NAME, CloseApplication::NAME].contains(&tool)
+}
+
+/// "Sou o assistente pessoal do senhor Carlos."
+fn introduction(user: &str) -> String {
+    let feminine = ["senhora", "dona", "doutora"];
+    let first = fold(user);
+    let first = first.split(' ').next().unwrap_or_default();
+    let of = if feminine.contains(&first) {
+        "da"
+    } else {
+        "do"
+    };
+    format!("Sou o assistente pessoal {of} {user}.")
 }
 
 /// Leaves the result of a tool where the model will see it.

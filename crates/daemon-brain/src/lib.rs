@@ -5,6 +5,7 @@ mod claims;
 pub mod commands;
 pub mod controls;
 pub mod history;
+pub mod noise;
 mod numbers;
 mod ollama;
 pub mod prompt;

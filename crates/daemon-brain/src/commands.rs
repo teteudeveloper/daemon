@@ -65,6 +65,8 @@ pub enum Topic {
     Disk,
     Processor,
     Uptime,
+    Graphics,
+    Computer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +229,20 @@ fn tell(text: &str) -> Option<Topic> {
         "espaco",
         "armazenamento",
     ];
+    rule!(
+        GRAPHICS,
+        r"^(?:como (?:esta|ta) (?:a )?|(?:qual (?:e )?)?(?:a |o )?(?:temperatura|uso) da )(?:minha )?(?:placa de video|gpu)(?: agora)?$"
+    );
+    rule!(
+        COMPUTER,
+        r"^(?:me (?:diz|diga|fala|mostra) )?(?:(?:qual|quais) (?:e |sao |e a |sao as )?)?(?:a |o |as |os )?(?:meu |minha |minhas )?(?:hardware|configuracao|configuracoes|especificacoes|specs|setup)(?: (?:completa|completo))?(?: (?:do|da|desse|deste) (?:meu |minha )?(?:computador|pc|notebook|maquina))?$"
+    );
+    if GRAPHICS.is_match(text) {
+        return Some(Topic::Graphics);
+    }
+    if COMPUTER.is_match(text) {
+        return Some(Topic::Computer);
+    }
     // The transcriber sometimes writes these for "que horas são", which sounds
     // the same. Being wrong here only tells the time.
     if text == "que oracao" {
@@ -247,7 +263,15 @@ fn tell(text: &str) -> Option<Topic> {
             Topic::Disk,
             has(&["disco", "espaco", "armazenamento", "ssd", "hd"]),
         ),
-        (Topic::Processor, has(&["processador", "cpu"])),
+        (
+            Topic::Processor,
+            // "Qual o meu processador" asks for the model, which the assistant
+            // already knows.
+            has(&["processador", "cpu"])
+                && has(&[
+                    "uso", "usando", "usado", "como", "quanto", "esta", "ta", "status",
+                ]),
+        ),
         (Topic::Uptime, has(&["ligado"]) && has(&["tempo"])),
         (Topic::Time, has(&["hora", "horas"])),
         (
@@ -382,7 +406,7 @@ const ITEM: &str = r"(?:arquivo|documento|pasta|pdf|planilha|foto|imagem|video|a
 fn file(text: &str) -> Option<Command> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"^(?:abre|abra|abrir|mostra|mostre) (?:o |a |meu |minha )?(?P<q>{ITEM}\b.*)$"
+            r"^(?:abre|abra|abrir|abri|mostra|mostre) (?:o |a |meu |minha )?(?P<q>{ITEM}\b.*)$"
         ))
     });
     static TRASH: LazyLock<Regex> = LazyLock::new(|| {
@@ -470,7 +494,7 @@ fn application(text: &str) -> Option<Command> {
     );
     rule!(
         OPEN,
-        r"^(?:abre|abra|abrir|inicia|inicie|iniciar) (?:o |a |os |as |meu |minha )?(?P<name>.+)$"
+        r"^(?:abre|abra|abrir|abri|inicia|inicie|iniciar) (?:o |a |os |as |meu |minha )?(?P<name>.+)$"
     );
     let name = |rule: &Regex| rule.captures(text).map(|found| found["name"].to_owned());
     if let Some(name) = name(&FORCE) {

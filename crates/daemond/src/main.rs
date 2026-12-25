@@ -17,7 +17,8 @@ use anyhow::{Context, Result};
 use daemon_actions::AuditLog;
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths};
-use daemon_ipc::{ControlCommand, Status};
+use daemon_domain::listening::InputMode;
+use daemon_ipc::{ControlCommand, Face, Status};
 use daemon_memory::SqliteMemory;
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -157,6 +158,8 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     // First, so a second instance ends before loading any model.
     let (visible, hidden) = (watch::Sender::default(), watch::Sender::default());
     visible.send_replace(Status {
+        // The models are still being loaded.
+        face: Face::Thinking,
         corner: engines::corner(&config)?,
         ..Status::default()
     });
@@ -166,7 +169,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         // Always the same, so that there is never anything to show.
         hidden.subscribe()
     };
-    let (_server, mut controls) = ControlServer::start(paths.control_socket(), shown).await?;
+    let (_server, controls) = ControlServer::start(paths.control_socket(), shown).await?;
     let status = Arc::new(visible);
 
     let environment = engines::onnx_environment()?;
@@ -174,8 +177,14 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         engines::voice(&config, paths, &environment, None),
         engines::transcriber(&config, paths),
     )?;
+    let mode = if paths.muted_file().exists() {
+        InputMode::Released
+    } else {
+        InputMode::Listening
+    };
     let vad_model = paths.models_dir().join("silero/silero_vad.onnx");
-    let (microphone, events) = Microphone::start(environment, vad_model, paths.runtime_dir())?;
+    let (microphone, events) =
+        Microphone::start(environment, vad_model, paths.runtime_dir(), mode)?;
 
     let microphone = Arc::new(microphone);
     tokio::spawn(session::meter(Arc::clone(&status), microphone.clone()));
@@ -196,10 +205,13 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         config_file,
         dictionary: paths.pronunciation_file(),
         status,
+        controls,
+        background: engines::background(paths),
+        muted_file: paths.muted_file(),
     })?;
     session::ready();
     tokio::select! {
-        result = orchestrator.run(&mut controls) => result?,
+        result = orchestrator.run() => result?,
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
     }

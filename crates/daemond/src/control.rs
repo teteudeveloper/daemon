@@ -163,7 +163,7 @@ mod tests {
             first.send(faces.next()).unwrap();
             faces.next()
         });
-        assert_eq!(seen.await.unwrap(), Some(Face::Idle));
+        assert_eq!(seen.await.unwrap(), Some(Face::Hidden));
         status.send_modify(|status| status.face = Face::Speaking);
         assert_eq!(watching.await.unwrap(), Some(Face::Speaking));
 

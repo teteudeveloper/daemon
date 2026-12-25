@@ -83,7 +83,6 @@ fn try_open() -> Result<()> {
     if daemon_ipc::send(&socket, ControlCommand::Greet).is_ok() {
         return Ok(());
     }
-    tell("Iniciando. Eu aviso por voz quando estiver pronto.");
     // After repeated failures, systemd refuses to start it without this.
     let _ = systemctl(&["reset-failed", UNIT]);
     // Returns when the service is ready.

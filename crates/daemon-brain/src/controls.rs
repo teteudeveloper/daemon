@@ -18,6 +18,10 @@ pub enum Control {
         spoken: String,
     },
     StopListening,
+    /// Close the assistant.
+    Quit,
+    /// Say who it is.
+    Introduce,
     /// Be quiet and give up what was being said.
     Stop,
     /// Keep something for good, in the user's words.
@@ -54,12 +58,28 @@ pub fn recognize(request: &str) -> Option<Control> {
     });
     static STOP_LISTENING: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"^(por favor )?(para|pare|parar) de (me )?(ouvir|escutar)( por favor| agora)?$|^(desliga|desligue) o microfone$",
+            r"^(por favor )?(para|pare|parar) de (me )?(ouvir|escutar)( por favor| agora)?$|^(desliga|desligue|muta|mute|silencia|silencie|corta|fecha|feche) (o )?(seu |meu )?(microfone|mic)$|^(se muta|fica mudo|fique mudo)$",
         )
     });
 
     if STOP_LISTENING.is_match(&fold(request)) {
         return Some(Control::StopListening);
+    }
+    static QUIT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:pode )?(?:fecha|feche|encerra|encerre|desliga|desligue|fechar|encerrar|desligar)(?: o assistente| voce)|pode (?:se )?(?:fechar|encerrar|desligar)|se (?:fecha|feche|encerra|encerre|desliga|desligue))$",
+        )
+    });
+    if QUIT.is_match(&fold(request)) {
+        return Some(Control::Quit);
+    }
+    static INTRODUCE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:mas |e |me (?:diz|diga|fala) )?(?:afinal )?quem (?:e|eh) (?:voce|tu)|voce e quem|(?:se apresenta|se apresente|apresente se)(?: para (?:ele|ela|eles|elas|todos|o pessoal|a galera))?|o que (?:e )?voce (?:e|eh))$",
+        )
+    });
+    if INTRODUCE.is_match(&fold(request)) {
+        return Some(Control::Introduce);
     }
     static STOP: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -78,6 +98,17 @@ pub fn recognize(request: &str) -> Option<Control> {
     }
     let name = clean_name(RENAME.captures(request)?.name("name")?.as_str())?;
     Some(Control::Rename { name })
+}
+
+/// "Fecha o Daemon", after the name was taken out. Without the name, it is only
+/// the beginning of "fecha o Discord".
+pub fn closes_who_was_named(request: &str) -> bool {
+    static CLOSE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:pode )?(?:fecha|feche|fechar|encerra|encerre|encerrar|desliga|desligue|desligar)(?: o| a)?$",
+        )
+    });
+    CLOSE.is_match(&fold(request))
 }
 
 fn memory(request: &str) -> Option<Control> {
@@ -225,6 +256,29 @@ mod tests {
             assert_eq!(recognize(request), None, "{request}");
         }
         assert_eq!(recognize("para de ouvir"), Some(Control::StopListening));
+    }
+
+    #[test]
+    fn the_assistant_is_muted_closed_and_introduced() {
+        for (request, control) in [
+            ("muta o microfone", Control::StopListening),
+            ("desliga o seu microfone", Control::StopListening),
+            ("pode encerrar", Control::Quit),
+            ("Encerra o assistente.", Control::Quit),
+            ("Quem é você?", Control::Introduce),
+            ("se apresenta para eles", Control::Introduce),
+        ] {
+            assert_eq!(recognize(request), Some(control), "{request}");
+        }
+        for request in [
+            "fecha",
+            "fecha o",
+            "fecha o Discord",
+            "desliga o computador",
+            "quem é ele",
+        ] {
+            assert_eq!(recognize(request), None, "{request}");
+        }
     }
 
     #[test]

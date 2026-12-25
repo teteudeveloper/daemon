@@ -190,6 +190,7 @@ mod tests {
                 "security.excluded_directories",
             ),
             ("[indicator]\ncorner = \"middle\"", "indicator.corner"),
+            ("[wake]\nname_required = \"sim\"", "wake.name_required"),
             (
                 "[memory]\nconversation_idle_minutes = 0",
                 "memory.conversation_idle_minutes",

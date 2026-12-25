@@ -132,6 +132,9 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         config_file: paths.config_file(),
         dictionary: paths.pronunciation_file(),
         status: Arc::default(),
+        controls: mpsc::channel(1).1,
+        background: engines::background(&paths),
+        muted_file: paths.muted_file(),
     })?;
     for request in requests {
         println!("{request}");
@@ -199,6 +202,9 @@ async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result
     let first_look = matcher(config);
     let second_look = second_look(config, &first_look);
     let mut called = true;
+    let mut vocabulary = config.stt.vocabulary.clone();
+    vocabulary.extend(daemon_actions::installed_applications());
+    let vocabulary: Arc<str> = vocabulary.join(", ").into();
     for (pass, matcher) in [
         (SttPass::Wake, &first_look),
         (SttPass::CarefulWake, &first_look),
@@ -209,6 +215,7 @@ async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result
             pass,
             default_language: Language::from_tag(&config.assistant.default_language),
             assistant_name: Some(config.assistant.name.clone()),
+            vocabulary: vocabulary.clone(),
         };
         let transcript = whisper.transcribe(clip.clone(), hint).await?;
         let found = matcher.find(&transcript.text).is_some();
@@ -250,6 +257,7 @@ pub async fn test_wake(config: &Config) -> Result<()> {
         engines::onnx_environment()?,
         paths.models_dir().join("silero/silero_vad.onnx"),
         paths.runtime_dir(),
+        InputMode::Listening,
     )?;
     println!("Pode falar. Ctrl+C encerra.");
     let (mut called, mut total) = (0, 0);

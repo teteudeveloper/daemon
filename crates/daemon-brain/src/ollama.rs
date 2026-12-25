@@ -21,7 +21,7 @@ const CONNECT: Duration = Duration::from_secs(2);
 const SILENCE: Duration = Duration::from_secs(60);
 /// Holds the instructions, the tools and a few exchanges. More of it takes
 /// memory of the graphics card, which the transcriber also uses.
-const CONTEXT_TOKENS: u32 = 6_144;
+const CONTEXT_TOKENS: u32 = 8_192;
 /// About a minute and a half of speech.
 const ANSWER_TOKENS: u32 = 400;
 /// Cut in the middle, a structured answer would be useless.

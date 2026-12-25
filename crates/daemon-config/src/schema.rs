@@ -32,6 +32,8 @@ pub struct Assistant {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wake {
+    /// Otherwise, everything said near the microphone is a request.
+    pub name_required: bool,
     pub similarity_threshold: f64,
     pub max_word_position: u64,
 }
@@ -41,6 +43,8 @@ pub struct Wake {
 pub struct Stt {
     pub wake_model: String,
     pub main_model: String,
+    /// Names the user says often, which helps to understand them.
+    pub vocabulary: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

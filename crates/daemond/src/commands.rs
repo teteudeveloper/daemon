@@ -47,6 +47,8 @@ fn about(topic: Topic) -> &'static str {
         Topic::Disk => "disk",
         Topic::Processor => "processor",
         Topic::Uptime => "uptime",
+        Topic::Graphics => "graphics",
+        Topic::Computer => "computer",
     }
 }
 

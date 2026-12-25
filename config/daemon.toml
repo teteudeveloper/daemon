@@ -12,12 +12,15 @@ default_language = "pt-BR"               # pt-BR, en, es ou it
 follow_up_seconds = 8                    # tempo para continuar sem repetir o nome
 
 [wake]
+name_required = false                    # true: só atende quando ouve o nome
 similarity_threshold = 0.85              # maior que 0, até 1; mais alto, mais exigente
 max_word_position = 4                    # o nome precisa estar entre as primeiras palavras
 
 [stt]
 wake_model = "base"
 main_model = "large-v3-turbo-q5_0"       # use "small" sem GPU
+# Nomes e termos que você fala muito. Os programas instalados já são incluídos.
+vocabulary = []
 
 [tts]
 speed = 1.0                              # de 0.5 a 2.0
@@ -41,7 +44,7 @@ allowed_directories = ["~"]
 excluded_directories = ["~/.ssh", "~/.gnupg"]
 
 [indicator]
-enabled = true                           # os olhos no canto da tela
+enabled = true                           # os olhos no canto da tela; clique para desligar o microfone
 corner = "bottom-right"                  # top-left, top-right, bottom-left ou bottom-right
 
 [memory]

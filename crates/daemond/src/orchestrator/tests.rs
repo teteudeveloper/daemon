@@ -167,12 +167,16 @@ impl Tool for FakeTool {
                     "action": { "type": "string" },
                     "percent": { "type": "integer" },
                     "query": { "type": "string" },
+                    "application": { "type": "string" },
                 },
             }),
         }
     }
 
     async fn resolve(&self, args: Value) -> Result<Value, ToolError> {
+        if args["application"] == "ve esse code" {
+            return Err(ToolError::Refused("não encontrei".to_owned()));
+        }
         if args["query"] == "arquivo sumido" {
             return Err(ToolError::Refused("não encontrei sumido".to_owned()));
         }
@@ -184,7 +188,7 @@ impl Tool for FakeTool {
             _ if args["percent"] == 100 => Risk::Forbidden {
                 reason: "é alto demais".to_owned(),
             },
-            "volume" => Risk::Safe,
+            "volume" | "open_application" => Risk::Safe,
             _ => Risk::Confirm {
                 reason: "teste".to_owned(),
             },
@@ -229,10 +233,21 @@ struct Room {
 }
 
 impl Room {
+    /// Where the name is required.
     fn new(test: &str) -> Self {
+        Self::with(test, "[wake]\nname_required = true")
+    }
+
+    /// Where whoever speaks is talking to the assistant.
+    fn open(test: &str) -> Self {
+        Self::with(test, "")
+    }
+
+    fn with(test: &str, config: &str) -> Self {
         let directory =
             std::env::temp_dir().join(format!("daemon-room-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
         let config_file = directory.join("daemon.toml");
         let output = Arc::new(FakeOutput::default());
         let status = Arc::new(watch::Sender::default());
@@ -251,17 +266,22 @@ impl Room {
             ]),
             said: Mutex::default(),
         };
-        let config = Config::parse("").unwrap();
+        let config = Config::parse(config).unwrap();
         let model = Arc::new(FakeModel::default());
         let memory = Arc::new(SqliteMemory::new(directory.join("memory.db")));
         let done = Arc::new(Mutex::default());
-        let tools = ["volume", "power", "trash_file"].map(|name| {
+        let tools = ["volume", "power", "trash_file", "open_application"].map(|name| {
             Arc::new(FakeTool {
                 name,
                 done: Arc::clone(&done),
             }) as Arc<dyn Tool>
         });
         let (events, event_queue) = mpsc::channel(32);
+        let (controls, control_queue) = mpsc::channel(4);
+        let background = Background {
+            profile: "Ele se chama Carlos.".to_owned(),
+            ..Background::default()
+        };
         let mut orchestrator = Orchestrator::new(Parts {
             voice,
             stt: stt.clone(),
@@ -275,11 +295,13 @@ impl Room {
             config_file: config_file.clone(),
             dictionary: directory.join("pronunciation.toml"),
             status: status.clone(),
+            controls: control_queue,
+            background,
+            muted_file: directory.join("muted"),
         })
         .unwrap();
-        let (controls, mut control_queue) = mpsc::channel(4);
         let service = tokio::spawn(async move {
-            let _ = orchestrator.run(&mut control_queue).await;
+            let _ = orchestrator.run().await;
         });
         Self {
             stt,
@@ -415,7 +437,7 @@ async fn the_name_and_the_request_come_together() {
 #[tokio::test(start_paused = true)]
 async fn a_continuation_needs_no_name_for_a_while() {
     let room = Room::new("follow-up");
-    assert_eq!(room.say("Daemon").await, ["Pois não, senhor Carlos?"]);
+    assert_eq!(room.say("Daemon").await, ["Oi, pode falar."]);
     assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
     room.wait(20).await;
     assert!(room.say("conta uma piada").await.is_empty());
@@ -698,10 +720,8 @@ async fn commands_work_without_the_model() {
     *room.model.offline.lock().unwrap() = true;
     let said = room.say("Daemon, conta uma piada").await.join(" ");
     assert!(said.contains("não está respondendo"), "{said}");
-    assert_eq!(
-        room.say("aumenta o volume").await,
-        ["Feito, senhor Carlos."]
-    );
+    // The title was already said.
+    assert_eq!(room.say("aumenta o volume").await, ["Feito."]);
     assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
 }
 
@@ -968,6 +988,7 @@ async fn an_interrupted_question_confirms_nothing() {
 async fn the_indicator_follows_the_conversation() {
     let room = Room::new("indicator");
     let face = || room.status.borrow().face;
+    room.wait(1).await;
     assert_eq!(face(), Face::Idle);
     let speech = room.begin("Daemon, desliga o computador").await;
     room.finish(speech).await;
@@ -995,4 +1016,132 @@ async fn opening_the_application_makes_it_answer() {
     let said = room.wait(1).await;
     assert_eq!(said[0], "Olá, senhor Carlos.");
     assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_conversation_needs_no_name() {
+    let room = Room::open("open");
+    assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
+    // Even long after.
+    room.wait(60).await;
+    room.say("aumenta o volume").await;
+    assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
+    // The name is still understood.
+    room.say("Daemon, aumenta o volume").await;
+    assert_eq!(room.done().len(), 1);
+    for _ in 0..5 {
+        assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn noises_are_not_answered() {
+    let room = Room::open("noises");
+    for noise in [
+        "",
+        "Hum.",
+        "Obrigado.",
+        "Legendas pela comunidade Amara.org",
+    ] {
+        assert!(room.say(noise).await.is_empty(), "{noise}");
+    }
+    assert_eq!(room.status.borrow().face, Face::Idle);
+    assert!(room.model.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_conversation_still_asks_for_the_exact_word() {
+    let room = Room::open("open-risky");
+    room.say("desliga o computador").await;
+    room.say("sim").await;
+    assert!(room.done().is_empty());
+    room.say("confirmo").await;
+    assert_eq!(room.done().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_takes_the_floor_is_heard() {
+    let room = Room::open("open-interrupt");
+    room.long_answer().await;
+    // Reacting is not interrupting.
+    let speech = room.begin("aham").await;
+    room.finish(speech).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!room.played().contains(&"stop"));
+    room.say("espera, coloca o volume em 30").await;
+    assert!(room.played().contains(&"stop"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_click_silences_it_in_the_middle_of_a_sentence() {
+    let room = Room::open("click");
+    room.long_answer().await;
+    room.control(ControlCommand::Toggle).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(room.played().contains(&"stop"));
+    assert_eq!(room.status.borrow().face, Face::Muted);
+    let last_mode = || *room.input.modes.lock().unwrap().last().unwrap();
+    assert_eq!(last_mode(), InputMode::Released);
+    let muted = room.config_file.with_file_name("muted");
+    assert!(muted.exists());
+    room.wait(20).await;
+    assert!(room.say("conta uma piada").await.is_empty());
+
+    // Coming back says nothing.
+    room.control(ControlCommand::Toggle).await;
+    assert!(room.wait(3).await.is_empty() && !muted.exists());
+    assert_eq!(last_mode(), InputMode::Listening);
+    assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_introduces_itself_and_can_be_closed_by_voice() {
+    let room = Room::open("introduce");
+    assert_eq!(
+        room.say("Quem é você?").await,
+        ["Sou o assistente pessoal do senhor Carlos."]
+    );
+    // Without the name, this is only the beginning of a request.
+    room.say("fecha o").await;
+    assert!(!room.service.is_finished());
+    assert_eq!(room.say("fecha o Daemon").await, ["Até logo."]);
+    assert!(room.service.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_model_knows_who_the_user_is() {
+    let room = Room::open("profile");
+    room.say("conta uma piada").await;
+    let asked = format!("{:?}", room.model.asked.lock().unwrap()[0].messages);
+    assert!(asked.contains("Ele se chama Carlos."), "{asked}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_model_finds_out_which_application_was_meant() {
+    let room = Room::open("misheard-application");
+    let args = json!({ "application": "Visual Studio Code" });
+    room.model.calls("open_application", args);
+    room.model.says("Abri.");
+    assert_eq!(room.say("abre o vê esse code").await, ["Abri."]);
+    assert_eq!(
+        room.done(),
+        [r#"open_application {"application":"Visual Studio Code"}"#]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_does_not_talk_to_itself() {
+    let room = Room::open("itself");
+    room.model.says("Gramado é um ótimo destino em julho.");
+    room.say("onde eu passo as férias?").await;
+    assert!(room.say("um ótimo destino em julho").await.is_empty());
+    assert_eq!(room.say("e em agosto, vale a pena?").await, ["Entendi."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn offers_of_more_help_are_left_out() {
+    let room = Room::open("offers");
+    room.model.says("É Canberra. Se quiser, posso contar mais.");
+    let said = room.say("qual a capital da Austrália?").await;
+    assert_eq!(said, ["É Canberra."]);
 }

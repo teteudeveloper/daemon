@@ -11,7 +11,8 @@ pub struct WakeMatcher {
     max_word_position: usize,
 }
 
-/// The name was heard. `request` is what came after it, possibly nothing.
+/// The name was heard. `request` is what came after it or, when the name ended
+/// the sentence, before it. It may be nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WakeMatch {
     pub request: String,
@@ -49,19 +50,28 @@ impl WakeMatcher {
     /// Looks for the name within the first words, as in "ô Daemon, que horas são".
     pub fn find(&self, transcript: &str) -> Option<WakeMatch> {
         let words: Vec<&str> = transcript.split_whitespace().collect();
-        let mut best: Option<(f64, usize)> = None;
+        let mut best: Option<(f64, usize, usize)> = None;
         for start in 0..words.len().min(self.max_word_position) {
             // Transcribers often break an unusual name in two, as in "dai mon".
             for end in (start + 1)..=words.len().min(start + 3) {
                 let candidate = compact(&words[start..end].concat());
                 let score = self.score(&candidate);
-                if score >= self.threshold && best.is_none_or(|(top, _)| score > top) {
-                    best = Some((score, end));
+                if score >= self.threshold && best.is_none_or(|(top, ..)| score > top) {
+                    best = Some((score, start, end));
                 }
             }
         }
-        best.map(|(_, end)| WakeMatch {
-            request: words[end..].join(" "),
+        best.map(|(_, start, end)| {
+            // "Bom dia, Daemon" is a sentence, but "ô Daemon" is only a call.
+            let ended = end == words.len() && start >= 2;
+            let request = if ended {
+                &words[..start]
+            } else {
+                &words[end..]
+            };
+            WakeMatch {
+                request: request.join(" "),
+            }
         })
     }
 
@@ -159,6 +169,8 @@ mod tests {
             ("Ô Dímon, abre o Firefox.", "abre o Firefox."),
             ("ei, dai mon abre", "abre"),
             ("Daemon.", ""),
+            ("Ô Daemon", ""),
+            ("Que horas são, Daemon?", "Que horas são,"),
             ("Bom dia, meu DEIMON! Tudo bem?", "Tudo bem?"),
         ] {
             assert_eq!(

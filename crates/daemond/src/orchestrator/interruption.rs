@@ -2,21 +2,34 @@
 
 use std::time::Instant;
 
+use daemon_brain::{
+    controls::{self, Control},
+    noise::is_noise,
+};
 use daemon_domain::{
     audio::AudioClip,
     listening::{AudioInput, SpeechEvent, UtteranceId},
-    speech::{SpeechToText, SttHint},
+    speech::{SpeechToText, SttHint, SttPass},
     text::fold,
     wake::WakeMatcher,
 };
+use daemon_ipc::ControlCommand;
 use tokio::sync::mpsc;
 use tracing::warn;
 
-use crate::voice::Voice;
+use crate::{control::ControlRequest, voice::Voice};
+
+/// Why the assistant should stop what it is doing.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Interruption {
+    Called(Called),
+    /// Turned off, such as by a click.
+    Control(ControlCommand),
+}
 
 /// Someone called the assistant, and has not necessarily finished.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Interruption {
+pub(super) struct Called {
     pub id: UtteranceId,
     pub at: Instant,
 }
@@ -26,25 +39,46 @@ pub(super) struct Ears<'a> {
     pub events: &'a mut mpsc::Receiver<SpeechEvent>,
     pub stt: &'a dyn SpeechToText,
     pub input: &'a dyn AudioInput,
+    pub controls: &'a mut mpsc::Receiver<ControlRequest>,
+    /// Whoever talks to it does not need to say its name.
+    pub open: bool,
     pub voice: &'a Voice,
     /// The quick look and the careful one, each with its own tolerance.
     pub looks: [(SttHint, WakeMatcher); 2],
 }
 
 impl Ears<'_> {
-    /// Waits until someone says the name, for as long as it takes.
+    /// Waits until someone calls, for as long as it takes.
     pub async fn interruption(self) -> Interruption {
         // The volume cannot stay low when this is given up.
         let _volume = Quiet(self.voice);
-        let mut current: Option<Interruption> = None;
+        let mut current: Option<Called> = None;
         loop {
-            let Some(event) = self.events.recv().await else {
+            let event = tokio::select! {
+                biased;
+                control = self.controls.recv() => match control {
+                    Some((command, done)) => {
+                        // Whoever asked does not wait for the rest.
+                        let _ = done.send(());
+                        match command {
+                            ControlCommand::Mute | ControlCommand::Toggle | ControlCommand::Quit => {
+                                return Interruption::Control(command);
+                            }
+                            // It is already listening and speaking.
+                            ControlCommand::Unmute | ControlCommand::Greet => continue,
+                        }
+                    }
+                    None => return std::future::pending().await,
+                },
+                event = self.events.recv() => event,
+            };
+            let Some(event) = event else {
                 // Whoever runs the service finds out that listening ended.
                 return std::future::pending().await;
             };
             let (id, clip, last) = match event {
                 SpeechEvent::Started { id, at } => {
-                    current = Some(Interruption { id, at });
+                    current = Some(Called { id, at });
                     // Makes the name easier to hear.
                     self.voice.output.duck(true);
                     continue;
@@ -63,7 +97,7 @@ impl Ears<'_> {
                 continue;
             };
             if self.is_called(&clip).await {
-                return found;
+                return Interruption::Called(found);
             }
             if last {
                 self.input.discard(id);
@@ -77,8 +111,16 @@ impl Ears<'_> {
         for (hint, matcher) in &self.looks {
             match self.stt.transcribe(clip.clone(), hint.clone()).await {
                 Ok(transcript) => {
+                    let saying = self.voice.saying();
                     if let Some(found) = matcher.find(&transcript.text)
-                        && !is_echo(&found.request, &self.voice.saying())
+                        && !is_echo(&found.request, &saying)
+                    {
+                        return true;
+                    }
+                    // The quick look is not reliable enough without the name.
+                    if self.open
+                        && hint.pass != SttPass::Wake
+                        && takes_the_floor(&transcript.text, &saying)
                     {
                         return true;
                     }
@@ -99,9 +141,22 @@ impl Drop for Quiet<'_> {
     }
 }
 
+/// Whether someone wants to talk, instead of just reacting to what they hear.
+fn takes_the_floor(heard: &str, saying: &str) -> bool {
+    // "Tá bom" stops it after the name, but alone it is only a reaction.
+    if is_noise(heard, false) {
+        return false;
+    }
+    if controls::recognize(heard) == Some(Control::Stop) {
+        return !fold(saying).split(' ').any(|word| word == fold(heard));
+    }
+    let words = fold(heard).split(' ').filter(|word| word.len() > 1).count();
+    words >= 3 && !is_echo(heard, saying)
+}
+
 /// The echo is never cancelled entirely, and the transcriber may find the name
 /// in what is left. The other words tell where it came from.
-fn is_echo(heard: &str, saying: &str) -> bool {
+pub(super) fn is_echo(heard: &str, saying: &str) -> bool {
     let saying = fold(saying);
     let said: Vec<&str> = saying.split(' ').collect();
     let heard = fold(heard);
@@ -113,6 +168,28 @@ fn is_echo(heard: &str, saying: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_who_wants_to_talk_takes_the_floor() {
+        let saying = "Gramado é um ótimo destino em julho, com clima agradável.";
+        for heard in [
+            "para",
+            "chega",
+            "não, eu quero saber de Natal",
+            "espera um pouco aí",
+        ] {
+            assert!(takes_the_floor(heard, saying), "{heard}");
+        }
+        for heard in [
+            "",
+            "aham",
+            "tá bom",
+            "Obrigado.",
+            "um ótimo destino em julho",
+        ] {
+            assert!(!takes_the_floor(heard, saying), "{heard}");
+        }
+    }
 
     #[test]
     fn the_own_voice_is_recognized() {

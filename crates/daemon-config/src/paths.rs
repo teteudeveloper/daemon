@@ -75,6 +75,16 @@ impl XdgPaths {
         self.config_dir.join("pronunciation.toml")
     }
 
+    /// What the user wants the assistant to know about them, in plain text.
+    pub fn profile_file(&self) -> PathBuf {
+        self.config_dir.join("profile.md")
+    }
+
+    /// Exists while the user wants the microphone off.
+    pub fn muted_file(&self) -> PathBuf {
+        self.data_dir.join("muted")
+    }
+
     /// The record of the actions executed.
     pub fn audit_file(&self) -> PathBuf {
         self.data_dir.join("audit.jsonl")

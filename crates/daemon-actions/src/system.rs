@@ -9,7 +9,7 @@ use jiff::ZonedDateTime;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{choice, invalid, parse, verified};
+use crate::{Runner, SystemRunner, choice, invalid, machine::describe_computer, parse, verified};
 
 const CPU_SAMPLE: Duration = Duration::from_millis(400);
 const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -34,6 +34,8 @@ enum Topic {
     Disk,
     Processor,
     Uptime,
+    Graphics,
+    Computer,
 }
 
 impl SystemInfo {
@@ -45,7 +47,10 @@ impl Tool for SystemInfo {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: Self::NAME.to_owned(),
-            description: "Tells the time, the date or the state of the computer".to_owned(),
+            description:
+                "Tells the time, the date, the use of each part of the computer now, or its whole \
+                          hardware (computer)"
+                    .to_owned(),
             parameters: choice(
                 "about",
                 &[
@@ -56,6 +61,8 @@ impl Tool for SystemInfo {
                     "disk",
                     "processor",
                     "uptime",
+                    "graphics",
+                    "computer",
                 ],
             ),
         }
@@ -90,6 +97,8 @@ impl Tool for SystemInfo {
                 let after = processor_times(&read("/proc/stat")?).ok_or_else(unreadable)?;
                 format!("O processador está em {}% de uso.", usage(before, after))
             }
+            Topic::Graphics => graphics().await?,
+            Topic::Computer => describe_computer(),
             Topic::Uptime => uptime(&read("/proc/uptime")?).ok_or_else(unreadable)?,
         };
         Ok(verified(answer))
@@ -110,6 +119,36 @@ fn time(hour: i8, minute: i8) -> String {
     // "É uma e meia", "é meio-dia" and "é meia-noite", but "são duas".
     let verb = if hour % 12 <= 1 { "É" } else { "São" };
     format!("{verb} {hour:02}:{minute:02}.")
+}
+
+async fn graphics() -> Result<String, ToolError> {
+    const QUERY: &[&str] = &[
+        "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+        "--format=csv,noheader,nounits",
+    ];
+    let printed = SystemRunner
+        .run("nvidia-smi", QUERY)
+        .await
+        .map_err(|_| ToolError::Refused("não consegui consultar a placa de vídeo".to_owned()))?;
+    graphics_state(&printed).ok_or_else(unreadable)
+}
+
+fn graphics_state(csv: &str) -> Option<String> {
+    let values: Vec<f64> = csv
+        .lines()
+        .next()?
+        .split(',')
+        .map(|value| value.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    let &[usage, used, total, temperature] = values.as_slice() else {
+        return None;
+    };
+    let gigabytes = |megabytes: f64| gigabytes(megabytes / 1024.0);
+    Some(format!(
+        "A placa de vídeo está em {usage}% de uso, com {} de {} ocupados, a {temperature} graus.",
+        gigabytes(used),
+        gigabytes(total)
+    ))
 }
 
 /// "Hoje é quinta-feira, 24 de dezembro de 2026."
@@ -293,6 +332,15 @@ mod tests {
             date(4, 1, 1, 2027).unwrap(),
             "Hoje é sexta-feira, primeiro de janeiro de 2027."
         );
+    }
+
+    #[test]
+    fn the_graphics_card_is_summarized() {
+        assert_eq!(
+            graphics_state("7, 3072, 6144, 51\n").as_deref(),
+            Some("A placa de vídeo está em 7% de uso, com 3 GB de 6 GB ocupados, a 51 graus.")
+        );
+        assert_eq!(graphics_state("[N/A], 1, 2, 3"), None);
     }
 
     #[test]

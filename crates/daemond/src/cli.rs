@@ -38,6 +38,7 @@ Comandos:
   run            executa o serviço neste terminal
   mute           faz o serviço parar de ouvir e libera o microfone
   unmute         faz o serviço voltar a ouvir
+  toggle         alterna entre os dois; bom para um atalho de teclado
   check-config   valida a configuração e sai
   help           mostra esta ajuda
   version        mostra a versão
@@ -112,6 +113,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         },
         "mute" => Command::Control(ControlCommand::Mute),
         "unmute" => Command::Control(ControlCommand::Unmute),
+        "toggle" => Command::Control(ControlCommand::Toggle),
         #[cfg(feature = "dev-text")]
         "hear" => Command::Hear {
             files: args.map(PathBuf::from).collect(),

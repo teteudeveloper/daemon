@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
 
@@ -40,6 +40,8 @@ pub struct SttHint {
     pub default_language: Language,
     /// Lets the transcriber expect an unusual name.
     pub assistant_name: Option<String>,
+    /// Names that are likely to be said, separated by commas.
+    pub vocabulary: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
