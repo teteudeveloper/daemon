@@ -48,6 +48,8 @@ Com o microfone ligado, é só falar:
 - "Desliga o microfone."
 - "Pode encerrar." fecha o Daemon.
 
+Diga "aprende a minha voz" e fale por uns quinze segundos para ele ignorar as outras pessoas. É um filtro, não uma senha.
+
 Tudo o que é dito com o microfone ligado vira pedido. Para desligá-lo, clique nos olhos na tela. Para ele só atender pelo nome:
 
 ```sh

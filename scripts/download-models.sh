@@ -5,6 +5,7 @@ readonly KOKORO="https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/reso
 readonly SUPERTONIC="https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323"
 readonly WHISPER="https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
 readonly SILERO="https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data"
+readonly SPEAKER="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models"
 readonly MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/daemon/models"
 
 is_intact() {
@@ -68,6 +69,7 @@ VOICES
 start 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe "$WHISPER/ggml-base.bin" whisper/ggml-base.bin
 start 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 "$WHISPER/ggml-large-v3-turbo-q5_0.bin" whisper/ggml-large-v3-turbo-q5_0.bin
 start f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31 "$SILERO/silero_vad.onnx" silero/silero_vad.onnx
+start 53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b "$SPEAKER/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx" speaker/campplus.onnx
 
 for pid in "${pids[@]}"; do
     wait "$pid"

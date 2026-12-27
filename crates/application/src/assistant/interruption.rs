@@ -11,7 +11,7 @@ use daemon_ipc::ControlCommand;
 use tokio::sync::mpsc;
 use tracing::warn;
 
-use super::capture::Capture;
+use super::{capture::Capture, identity::Identity};
 use crate::{
     channels::ControlRequest,
     understanding::{
@@ -43,6 +43,7 @@ pub(super) struct Ears<'a> {
     pub open: bool,
     pub deaf: bool,
     pub voice: &'a Voice,
+    pub identity: &'a Identity,
     pub looks: [(SttHint, WakeMatcher); 2],
 }
 
@@ -106,7 +107,7 @@ impl Ears<'_> {
             let Some(found) = self.overlap.filter(|current| current.id == id) else {
                 continue;
             };
-            if self.is_called(&clip).await {
+            if self.is_called(&clip).await && self.identity.accepts(&clip, false).await {
                 return Interruption::Called(found, paused.then_some(clip));
             }
             if paused || last {

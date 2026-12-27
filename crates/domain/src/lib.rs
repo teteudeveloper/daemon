@@ -9,6 +9,7 @@ pub mod model;
 pub mod normalize;
 pub mod reminder;
 pub mod secrets;
+pub mod speaker;
 pub mod speech;
 pub mod state;
 pub mod text;

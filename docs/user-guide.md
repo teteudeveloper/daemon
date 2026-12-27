@@ -20,6 +20,12 @@ Daemon decides from the words whether you are done. A complete request is answer
 
 They survive a restart, are spoken on the computer even with the microphone off, and also show a notification. One that comes due while the assistant is closed is announced when it opens.
 
+## Answering only you
+
+Say "aprende a minha voz" near the computer and talk normally for about fifteen seconds. From then on, other voices are ignored on that microphone. If it ignores you too often, teach it again in the place where you usually talk.
+
+"Esquece a minha voz" makes it answer everyone again. Paired phones always work, whoever is speaking.
+
 ## Using a phone or another computer
 
 1. Turn it on and restart the service:

@@ -18,12 +18,13 @@ use daemon_domain::{
     language::Language,
     listening::{AudioInput, InputMode, SpeechEvent, UtteranceId},
     normalize::{Normalizer, SpeakableText},
+    speaker::SpeakerRecognizer,
     speech::{
         SpeechToText, SttError, SttHint, SttPass, TextToSpeech, Transcript, TtsError, VoiceId,
     },
 };
 use daemon_memory::SqliteMemory;
-use daemon_speech::Whisper;
+use daemon_speech::{CamPlus, Whisper};
 use daemon_system::{AuditLog, DesktopNotifier};
 use tokio::sync::{mpsc, watch};
 
@@ -134,6 +135,8 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         remote: mpsc::channel(1).1,
         background: engines::background(&paths),
         today: daemon_system::today,
+        speaker: None,
+        voice_file: paths.runtime_dir().join("no-voice.json"),
         muted_file: paths.muted_file(),
     })?;
     for request in requests {
@@ -231,20 +234,44 @@ async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result
     Ok(called)
 }
 
+fn read_clip(file: &Path) -> Result<AudioClip> {
+    let mut reader = hound::WavReader::open(file)?;
+    let samples = reader
+        .samples::<i16>()
+        .map(|sample| sample.map(|sample| f32::from(sample) / f32::from(i16::MAX)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AudioClip::new(samples, reader.spec().sample_rate)?)
+}
+
 pub async fn hear(config: &Config, files: &[PathBuf]) -> Result<()> {
     let whisper = engines::transcriber(config, &XdgPaths::from_env()?).await?;
     let mut called = 0;
     for file in files {
         println!("{}", file.display());
-        let mut reader = hound::WavReader::open(file)?;
-        let samples = reader
-            .samples::<i16>()
-            .map(|sample| sample.map(|sample| f32::from(sample) / f32::from(i16::MAX)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let clip = AudioClip::new(samples, reader.spec().sample_rate)?;
+        let clip = read_clip(file)?;
         called += usize::from(examine(config, &whisper, &clip).await?);
     }
     println!("nome reconhecido em {called} de {}", files.len());
+    Ok(())
+}
+
+pub async fn compare_voices(files: &[PathBuf]) -> Result<()> {
+    let model = XdgPaths::from_env()?.speaker_model();
+    let recognizer = CamPlus::load(&engines::onnx_environment()?, &model)?;
+    let mut prints = Vec::new();
+    for file in files {
+        let started = Instant::now();
+        let print = recognizer.print(read_clip(file)?).await?;
+        println!("{} ({:?})", file.display(), started.elapsed());
+        prints.push(print);
+    }
+    for (index, print) in prints.iter().enumerate() {
+        let row: Vec<String> = prints
+            .iter()
+            .map(|other| format!("{:5.2}", print.similarity(other)))
+            .collect();
+        println!("{index:3} {}", row.join(" "));
+    }
     Ok(())
 }
 

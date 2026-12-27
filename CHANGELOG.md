@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Local language model through Ollama, with tools
 - Conversation and permanent memory
 - Reminders and timers
+- Speaker recognition, to answer only the voice it was taught
 - Web search and weather
 - On-screen indicator
 - Page for phones and other computers in the local network

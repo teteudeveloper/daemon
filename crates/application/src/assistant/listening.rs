@@ -7,6 +7,7 @@ use daemon_domain::{
     listening::{SpeechEvent, UtteranceId},
     speech::{SttError, SttHint, SttPass},
     state::AssistantState,
+    text::fold,
     wake::WakeMatcher,
 };
 use tracing::{debug, error, info, warn};
@@ -169,9 +170,18 @@ impl Assistant {
         self.overlap = None;
         self.unanswered = None;
         let previous = self.state;
-        if !matches!(previous, AssistantState::AwaitingConfirmation { .. }) {
+        let is_confirmation = matches!(previous, AssistantState::AwaitingConfirmation { .. });
+        if !self.identity.accepts(&clip, is_confirmation).await {
+            info!("ignored an unknown voice");
+            if previous == AssistantState::Listening {
+                self.enter(AssistantState::Idle);
+            }
+            return;
+        }
+        if !is_confirmation {
             self.enter(AssistantState::Transcribing);
         }
+        let lesson = (!is_confirmation && self.identity.is_learning()).then(|| clip.clone());
         let (request, was_named) = self.understand(clip, draft).await;
         let saying = self.voice.saying();
         let itself = self.is_open()
@@ -179,6 +189,17 @@ impl Assistant {
             && (is_echo(&request, &saying)
                 || (heard.overlaps && !takes_the_floor(&request, &saying)));
 
+        if let Some(lesson) = lesson
+            && !itself
+        {
+            if controls::recognize(&request) == Some(Control::Stop) || fold(&request) == "cancela" {
+                self.identity.give_up();
+                self.respond("Certo, deixei como estava.").await;
+            } else {
+                self.on_lesson(lesson).await;
+            }
+            return;
+        }
         match previous {
             AssistantState::AwaitingConfirmation { .. } => {
                 self.on_reply(&request, heard.at).await;
@@ -218,6 +239,14 @@ impl Assistant {
     pub(super) async fn on_interruption(&mut self, clip: AudioClip, draft: Option<Draft>) {
         self.enter(AssistantState::Transcribing);
         self.unnamed_requests = 0;
+        if !self.identity.accepts(&clip, false).await {
+            info!("ignored an unknown voice");
+            match self.unanswered.take() {
+                Some(unanswered) => self.on_request(&unanswered).await,
+                None => self.follow_up(),
+            }
+            return;
+        }
         let (request, was_named) = self.understand(clip, draft).await;
         let control = controls::recognize(&request);
         let is_meant = was_named || (self.is_open() && !is_noise(&request, false));

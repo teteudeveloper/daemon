@@ -63,6 +63,7 @@ answer ─► Normalizer ─► sentences ─► synthesizer ─► ring buffer 
 | Module | Responsibility |
 |---|---|
 | `lifecycle` | Controls, deadlines and closing |
+| `identity` | Learning and checking the user's voice |
 | `listening` | Speech events, transcription and the wake name |
 | `requests` | Routing each request |
 | `reasoning` | Conversation with the language model |

@@ -51,6 +51,7 @@ impl Assistant {
             open: !self.config.wake.name_required,
             deaf: self.is_remote,
             voice: &self.voice,
+            identity: &self.identity,
             looks,
         };
         let outcome = tokio::select! {
@@ -84,6 +85,7 @@ impl Assistant {
             open: !self.config.wake.name_required,
             deaf: self.is_remote,
             voice: &self.voice,
+            identity: &self.identity,
             looks,
         }
     }

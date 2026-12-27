@@ -1,6 +1,7 @@
 mod actions;
 mod capture;
 mod confirmation;
+mod identity;
 mod indicator;
 mod interruption;
 mod lifecycle;
@@ -36,6 +37,7 @@ use daemon_domain::{
     memory::{MemoryId, MemoryStore},
     model::LanguageModel,
     reminder::{Notifier, ReminderStore},
+    speaker::SpeakerRecognizer,
     speech::{SpeechToText, SttError, Transcript},
     state::AssistantState,
     wake::WakeMatcher,
@@ -55,6 +57,7 @@ use crate::{
     voice::Voice,
 };
 
+use self::identity::Identity;
 use self::{capture::Capture, interruption::Called, reminders::Reminders, requests::note};
 
 const REPLY_PATIENCE: Duration = Duration::from_millis(700);
@@ -79,6 +82,8 @@ pub struct Parts {
     pub reminders: Arc<dyn ReminderStore>,
     pub notifier: Arc<dyn Notifier>,
     pub clock: Clock,
+    pub speaker: Option<Arc<dyn SpeakerRecognizer>>,
+    pub voice_file: PathBuf,
     pub muted_file: PathBuf,
 }
 
@@ -96,6 +101,7 @@ pub struct Assistant {
     agent: Arc<Agent>,
     history: History,
     memory: Arc<dyn MemoryStore>,
+    identity: Identity,
     reminders: Reminders,
     last_memory: Option<(MemoryId, String)>,
     resumed: Option<memories::Resumed>,
@@ -204,6 +210,8 @@ impl Assistant {
             reminders,
             notifier,
             clock,
+            speaker,
+            voice_file,
             muted_file,
         } = parts;
         let specs = tools.iter().map(|tool| tool.spec()).collect();
@@ -231,6 +239,7 @@ impl Assistant {
             history: History::new(Duration::from_secs(
                 config.memory.conversation_idle_minutes * 60,
             )),
+            identity: Identity::load(speaker, voice_file)?,
             reminders: Reminders::new(reminders, notifier, clock),
             memory,
             last_memory: None,

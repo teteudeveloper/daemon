@@ -48,6 +48,8 @@ impl Assistant {
                 let text = prompt::introduction(user, is_feminine);
                 self.respond(&text).await;
             }
+            Some(Control::LearnVoice) => self.learn_voice().await,
+            Some(Control::ForgetVoice) => self.forget_voice().await,
             Some(Control::Stop) => self.follow_up(),
             Some(Control::Remember { what }) => self.remember(what).await,
             Some(Control::ForgetLast) => self.forget_last().await,

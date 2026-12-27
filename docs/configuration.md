@@ -97,3 +97,5 @@ Unknown options are rejected, and all invalid values are listed together.
 |---|---|
 | `~/.config/daemon/profile.md` | What the assistant should know about you, in free text |
 | `~/.config/daemon/pronunciation.toml` | How to speak names and foreign terms, in the format of [config/pronunciation.toml](../config/pronunciation.toml) |
+
+The learned voice is `~/.local/share/daemon/voice.json`. Delete it and restart the service to answer everyone again.

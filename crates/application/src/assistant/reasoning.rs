@@ -122,6 +122,7 @@ impl Assistant {
             open: !self.config.wake.name_required,
             deaf: self.is_remote,
             voice,
+            identity: &self.identity,
             looks,
         };
         let (state, status) = (&mut self.state, &self.status);

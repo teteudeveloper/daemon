@@ -18,6 +18,7 @@ use daemon_domain::{
     model::{ChatMessage, LanguageModel, ModelError, ModelEvent, ModelRequest, ToolCall},
     normalize::{Normalizer, SpeakableText},
     reminder::Notifier,
+    speaker::{SpeakerError, SpeakerRecognizer, VoicePrint},
     speech::{
         SpeechToText, SttError, SttHint, SttPass, TextToSpeech, Transcript, TtsError, VoiceId,
     },
@@ -39,8 +40,11 @@ use crate::{
     voice::Voice,
 };
 
+mod identity;
 mod reminders;
 mod remote;
+
+const LONG: usize = 100_000;
 
 #[derive(Default)]
 struct FakeStt {
@@ -52,7 +56,7 @@ struct FakeStt {
 impl SpeechToText for FakeStt {
     async fn transcribe(&self, audio: AudioClip, hint: SttHint) -> Result<Transcript, SttError> {
         *self.transcribed.lock().unwrap() += u32::from(hint.pass == SttPass::Full);
-        let text = self.script.lock().unwrap()[audio.samples().len()].clone();
+        let text = self.script.lock().unwrap()[audio.samples().len() % LONG].clone();
         let (language, text) = match text.strip_prefix("[en] ") {
             Some(text) => (Language::English, text.to_owned()),
             None => (Language::Portuguese, text),
@@ -251,6 +255,20 @@ impl Tool for FakeTool {
     }
 }
 
+struct FakeSpeaker(Arc<Mutex<bool>>);
+
+#[async_trait]
+impl SpeakerRecognizer for FakeSpeaker {
+    async fn print(&self, _: AudioClip) -> Result<VoicePrint, SpeakerError> {
+        let values = if *self.0.lock().unwrap() {
+            vec![0.0, 1.0]
+        } else {
+            vec![1.0, 0.0]
+        };
+        VoicePrint::new(values).ok_or_else(|| SpeakerError("teste".to_owned()))
+    }
+}
+
 struct FakeNotifier(Arc<Mutex<Vec<String>>>);
 
 impl Notifier for FakeNotifier {
@@ -273,6 +291,7 @@ struct Room {
     config_file: PathBuf,
     done: Arc<Mutex<Vec<String>>>,
     notified: Arc<Mutex<Vec<String>>>,
+    stranger: Arc<Mutex<bool>>,
     service: JoinHandle<()>,
 }
 
@@ -334,6 +353,7 @@ impl Room {
             profile: "Ele se chama Carlos.".to_owned(),
             ..Background::default()
         };
+        let stranger = Arc::new(Mutex::new(false));
         let notified = Arc::new(Mutex::default());
         let mut assistant = Assistant::new(Parts {
             voice,
@@ -358,6 +378,8 @@ impl Room {
                 let (start, base) = (now(), std::time::SystemTime::now());
                 Arc::new(move || base + (now() - start))
             },
+            speaker: Some(Arc::new(FakeSpeaker(Arc::clone(&stranger)))),
+            voice_file: directory.join("voice.json"),
             muted_file: directory.join("muted"),
         })
         .unwrap();
@@ -378,6 +400,7 @@ impl Room {
             config_file,
             done,
             notified,
+            stranger,
             service,
         }
     }

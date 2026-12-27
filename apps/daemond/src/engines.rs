@@ -12,12 +12,13 @@ use daemon_domain::{
     action::Tool,
     language::Language,
     normalize::Normalizer,
+    speaker::SpeakerRecognizer,
     speech::{TextToSpeech, VoiceId},
 };
 use daemon_ipc::Corner;
 use daemon_llm::Ollama;
 use daemon_speech::{
-    Kokoro, KokoroSettings, Supertonic, SupertonicSettings, Whisper, WhisperSettings,
+    CamPlus, Kokoro, KokoroSettings, Supertonic, SupertonicSettings, Whisper, WhisperSettings,
 };
 use daemon_system::{
     Boundaries, CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile,
@@ -97,6 +98,16 @@ pub async fn transcriber(config: &Config, paths: &XdgPaths) -> Result<Whisper> {
         threads: THREADS,
     })
     .await?)
+}
+
+pub fn speaker(paths: &XdgPaths, environment: &Environment) -> Option<Arc<dyn SpeakerRecognizer>> {
+    match CamPlus::load(environment, &paths.speaker_model()) {
+        Ok(recognizer) => Some(Arc::new(recognizer)),
+        Err(error) => {
+            warn!(%error, "voices cannot be told apart");
+            None
+        }
+    }
 }
 
 pub fn model(config: &Config) -> Result<Ollama> {

@@ -8,6 +8,7 @@ These are not part of this repository. `scripts/download-models.sh` downloads th
 | [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | Alternative voice | Apache-2.0 |
 | [Whisper](https://github.com/openai/whisper) | Transcription | MIT |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Voice detection | MIT |
+| [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker) | Speaker recognition | Apache-2.0 |
 | [Qwen3](https://huggingface.co/Qwen) | Language model, through Ollama | Apache-2.0 |
 | [espeak-ng](https://github.com/espeak-ng/espeak-ng) | Phonemes for Kokoro, as a separate program | GPL-3.0-or-later |
 

@@ -22,6 +22,7 @@ Include the version, the steps to reproduce and the impact you foresee.
 
 ## Known limits
 
-- With the microphone on, anyone nearby can make requests. Risky actions still need a confirmation, which is a word anyone can say.
+- Until it is taught a voice, anyone near an open microphone can make requests and confirm them.
+- Speaker recognition is a filter, not authentication. A recording or a similar voice can pass.
 - Whoever has access to your user account has access to the memories.
 - The command blocklist is an extra layer and can be bypassed.

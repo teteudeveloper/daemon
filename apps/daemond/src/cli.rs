@@ -20,6 +20,7 @@ Desenvolvimento:
                  e --out ARQUIVO.wav
   voice-test     fala as 20 frases de avaliação; aceita --voice VOZ e --out PASTA
   hear ARQUIVO   transcreve um arquivo WAV
+  voices ARQUIVO compara as vozes de arquivos WAV
   try PEDIDO     atende um pedido escrito, ou vários em sequência; o que pede
                  confirmação não é executado
   wake-test      ouve o microfone e mostra se o nome foi reconhecido
@@ -72,6 +73,10 @@ pub enum Command {
     },
     #[cfg(feature = "dev-text")]
     Hear {
+        files: Vec<PathBuf>,
+    },
+    #[cfg(feature = "dev-text")]
+    Voices {
         files: Vec<PathBuf>,
     },
     #[cfg(feature = "dev-text")]
@@ -137,6 +142,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         "disconnect" => Command::Disconnect,
         #[cfg(feature = "dev-text")]
         "hear" => Command::Hear {
+            files: args.map(PathBuf::from).collect(),
+        },
+        #[cfg(feature = "dev-text")]
+        "voices" => Command::Voices {
             files: args.map(PathBuf::from).collect(),
         },
         #[cfg(feature = "dev-text")]

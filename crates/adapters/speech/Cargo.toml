@@ -16,6 +16,7 @@ vulkan = ["whisper-rs/vulkan"]
 async-trait.workspace = true
 daemon-domain.workspace = true
 ort.workspace = true
+realfft.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync"] }

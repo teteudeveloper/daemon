@@ -95,7 +95,7 @@ Read more in [docs/architecture.md](docs/architecture.md) and in the [decision r
 
 ## Known limitations
 
-- It does not recognize who is speaking. Anyone near an open microphone can make requests, though risky ones still need a confirmation.
+- It answers anyone near an open microphone until you teach it your voice. Even then, a recording or a similar voice can pass.
 - The language model is small and can be wrong. Check what matters.
 - Package installation was tested only with `pacman`. GNOME and other distributions are untested.
 

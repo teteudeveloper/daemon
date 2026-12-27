@@ -89,6 +89,14 @@ impl XdgPaths {
         self.data_dir.join("memory.db")
     }
 
+    pub fn voice_file(&self) -> PathBuf {
+        self.data_dir.join("voice.json")
+    }
+
+    pub fn speaker_model(&self) -> PathBuf {
+        self.models_dir().join("speaker/campplus.onnx")
+    }
+
     pub fn models_dir(&self) -> PathBuf {
         self.data_dir.join("models")
     }

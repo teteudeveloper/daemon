@@ -13,6 +13,8 @@ pub enum Control {
     Quit,
     Introduce,
     Stop,
+    LearnVoice,
+    ForgetVoice,
     Remember { what: String },
     ForgetLast,
     ForgetAbout { what: String },
@@ -67,6 +69,22 @@ pub fn recognize(request: &str) -> Option<Control> {
     });
     if STOP.is_match(&fold(request)) {
         return Some(Control::Stop);
+    }
+    static LEARN: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:pode |quero que voce )?(?:aprend\w+|reconhec\w+|grav\w+|cadastr\w+|memoriz\w+|conhec\w+) (?:a )?minha voz|(?:a partir de agora )?so (?:me )?(?:obedec\w+|atend\w+|respond\w+|escut\w+|ouc\w+|ouv\w+) (?:a |so a )?(?:mim|minha voz|eu))$",
+        )
+    });
+    static UNLEARN: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:esquec\w+|apag\w+) (?:a )?minha voz|(?:pode |volta a |volte a )?(?:obedec\w+|atend\w+|respond\w+|ouv\w+|ouca) (?:a )?(?:todo mundo|todos|qualquer um|qualquer pessoa))$",
+        )
+    });
+    if LEARN.is_match(&fold(request)) {
+        return Some(Control::LearnVoice);
+    }
+    if UNLEARN.is_match(&fold(request)) {
+        return Some(Control::ForgetVoice);
     }
     if let Some(control) = memory(request) {
         return Some(control);
@@ -204,6 +222,21 @@ fn capitalize(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learning_and_forgetting_the_voice_are_recognized() {
+        for text in [
+            "Aprende a minha voz.",
+            "Só obedece a mim",
+            "Reconheça a minha voz",
+        ] {
+            assert_eq!(recognize(text), Some(Control::LearnVoice), "{text}");
+        }
+        for text in ["Esquece a minha voz.", "Pode atender todo mundo"] {
+            assert_eq!(recognize(text), Some(Control::ForgetVoice), "{text}");
+        }
+        assert_eq!(recognize("Grava a minha voz cantando"), None);
+    }
 
     #[test]
     fn being_told_to_be_quiet() {

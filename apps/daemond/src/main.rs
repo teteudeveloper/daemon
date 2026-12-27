@@ -89,6 +89,8 @@ fn dispatch() -> Result<()> {
             block_on(dev::hear(&load_config(None)?.0, &files))?;
         }
         #[cfg(feature = "dev-text")]
+        Command::Voices { files } => block_on(dev::compare_voices(&files))?,
+        #[cfg(feature = "dev-text")]
         Command::Try { requests } => {
             init_logging()?;
             block_on(dev::try_requests(load_config(None)?.0, &requests))?;
@@ -221,6 +223,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let status = Arc::new(visible);
 
     let environment = engines::onnx_environment()?;
+    let speaker = engines::speaker(paths, &environment);
     let (voice, transcriber) = tokio::try_join!(
         engines::voice(&config, paths, &environment, None),
         engines::transcriber(&config, paths),
@@ -268,6 +271,8 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         remote,
         background: engines::background(paths),
         today: daemon_system::today,
+        speaker,
+        voice_file: paths.voice_file(),
         muted_file: paths.muted_file(),
     })?;
     session::ready();
