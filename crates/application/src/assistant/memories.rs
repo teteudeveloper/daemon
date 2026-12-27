@@ -186,7 +186,7 @@ impl Assistant {
         self.respond(&text).await;
     }
 
-    fn memory_failed(&self, error: &MemoryError) -> String {
+    pub(super) fn memory_failed(&self, error: &MemoryError) -> String {
         warn!(%error, "the memory failed");
         let called = self.config.assistant.vocative();
         format!("Não consegui acessar a memória{called}. Os detalhes estão no registro.")

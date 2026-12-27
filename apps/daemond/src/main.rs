@@ -5,7 +5,13 @@ mod dev;
 mod engines;
 mod session;
 
-use std::{env, io, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    env, io,
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use anyhow::{Context, Result};
 use daemon_application::{
@@ -17,7 +23,7 @@ use daemon_config::{Config, XdgPaths, save_setting};
 use daemon_domain::listening::InputMode;
 use daemon_ipc::{ControlCommand, Face, Status};
 use daemon_memory::SqliteMemory;
-use daemon_system::AuditLog;
+use daemon_system::{AuditLog, DesktopNotifier};
 use daemon_web::{Access, Remote};
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -237,13 +243,17 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         let access = Access::new(paths.remote_dir());
         open_to_devices(&config, access, requests, control_sender, &status, &invite);
     }
+    let memory = Arc::new(SqliteMemory::new(paths.memory_file()));
     let mut assistant = Assistant::new(Parts {
         voice,
         stt: Arc::new(transcriber),
         input: microphone,
         events,
         model: Arc::new(engines::model(&config)?),
-        memory: Arc::new(SqliteMemory::new(paths.memory_file())),
+        memory: memory.clone(),
+        reminders: memory,
+        notifier: Arc::new(DesktopNotifier),
+        clock: Arc::new(SystemTime::now),
         tools: engines::tools(
             &config,
             &engines::boundaries(&config, paths),

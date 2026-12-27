@@ -26,8 +26,8 @@ apps ──► adapters ──► application ──► domain
 | `AudioInput` | `domain::listening` | `daemon-audio` |
 | `AudioOutput` | `domain::audio` | `daemon-audio`, and the application for remote devices |
 | `LanguageModel` | `domain::model` | `daemon-llm` |
-| `MemoryStore` | `domain::memory` | `daemon-memory` |
-| `Tool`, `AuditTrail` | `domain::action`, `domain::audit` | `daemon-system` |
+| `MemoryStore`, `ReminderStore` | `domain::memory`, `domain::reminder` | `daemon-memory` |
+| `Tool`, `AuditTrail`, `Notifier` | `domain::action`, `domain::audit`, `domain::reminder` | `daemon-system` |
 
 ## Guarantees checked by the compiler
 
@@ -70,6 +70,7 @@ answer ─► Normalizer ─► sentences ─► synthesizer ─► ring buffer 
 | `confirmation` | Questions and their answers |
 | `speaking` | Voice, interruptions and follow-ups |
 | `memories` | What is kept about the user |
+| `reminders` | Scheduling and announcing |
 | `remote` | Requests from other devices |
 
 ## Privacy

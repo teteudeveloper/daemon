@@ -10,6 +10,16 @@ Daemon decides from the words whether you are done. A complete request is answer
 - "Nova conversa" starts over, and "retoma a conversa sobre..." brings back an older one.
 - "Esquece isso", "esquece sobre..." and "apaga todas as memórias" erase what was kept.
 
+## Reminders and timers
+
+- "Me lembra de pagar a conta amanhã às 9"
+- "Me avisa daqui a meia hora"
+- "Coloca um timer de 10 minutos"
+- "Quais são os meus lembretes?"
+- "Cancela o lembrete da conta"
+
+They survive a restart, are spoken on the computer even with the microphone off, and also show a notification. One that comes due while the assistant is closed is announced when it opens.
+
 ## Using a phone or another computer
 
 1. Turn it on and restart the service:

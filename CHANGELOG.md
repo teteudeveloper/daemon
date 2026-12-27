@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Confirmation by voice for risky actions, and an audit log
 - Local language model through Ollama, with tools
 - Conversation and permanent memory
+- Reminders and timers
 - Web search and weather
 - On-screen indicator
 - Page for phones and other computers in the local network

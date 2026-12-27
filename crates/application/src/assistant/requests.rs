@@ -9,7 +9,7 @@ use crate::{
     understanding::{
         commands,
         controls::{self, Control},
-        research,
+        reminders, research,
     },
 };
 
@@ -24,6 +24,10 @@ impl Assistant {
         }
         if self.history.ends_at().is_some_and(|end| now() >= end) {
             self.end_conversation();
+        }
+        if let Some(asked) = reminders::recognize(request) {
+            self.on_reminder_request(asked).await;
+            return;
         }
         match controls::recognize(request) {
             Some(Control::Rename { name }) => {

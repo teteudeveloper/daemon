@@ -2,7 +2,7 @@ use std::{sync::LazyLock, time::Duration};
 
 use daemon_domain::text::fold;
 
-use super::{commands, controls, noise::is_noise};
+use super::{commands, controls, noise::is_noise, reminders};
 
 const COMPLETE: Duration = Duration::from_millis(450);
 const UNSURE: Duration = Duration::from_millis(900);
@@ -27,7 +27,11 @@ pub fn patience(text: &str) -> Option<Duration> {
     let folded = fold(text);
     let words: Vec<&str> = folded.split_whitespace().collect();
     let last = words.last()?;
-    if ANSWERS.contains(&folded.trim()) || controls::recognize(text).is_some() {
+    if ANSWERS.contains(&folded.trim())
+        || controls::recognize(text).is_some()
+        || reminders::recognize(text)
+            .is_some_and(|request| request != reminders::ReminderRequest::WithoutTime)
+    {
         return Some(COMPLETE);
     }
     if is_noise(text, false) || trimmed.ends_with("...") || trimmed.ends_with(['…', ',', '-', ':'])

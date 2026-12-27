@@ -17,6 +17,7 @@ use daemon_domain::{
     memory::MemoryStore,
     model::{ChatMessage, LanguageModel, ModelError, ModelEvent, ModelRequest, ToolCall},
     normalize::{Normalizer, SpeakableText},
+    reminder::Notifier,
     speech::{
         SpeechToText, SttError, SttHint, SttPass, TextToSpeech, Transcript, TtsError, VoiceId,
     },
@@ -38,6 +39,7 @@ use crate::{
     voice::Voice,
 };
 
+mod reminders;
 mod remote;
 
 #[derive(Default)]
@@ -249,6 +251,14 @@ impl Tool for FakeTool {
     }
 }
 
+struct FakeNotifier(Arc<Mutex<Vec<String>>>);
+
+impl Notifier for FakeNotifier {
+    fn notify(&self, text: &str) {
+        self.0.lock().unwrap().push(text.to_owned());
+    }
+}
+
 struct Room {
     stt: Arc<FakeStt>,
     model: Arc<FakeModel>,
@@ -262,6 +272,7 @@ struct Room {
     remote: mpsc::Sender<RemoteRequest>,
     config_file: PathBuf,
     done: Arc<Mutex<Vec<String>>>,
+    notified: Arc<Mutex<Vec<String>>>,
     service: JoinHandle<()>,
 }
 
@@ -323,6 +334,7 @@ impl Room {
             profile: "Ele se chama Carlos.".to_owned(),
             ..Background::default()
         };
+        let notified = Arc::new(Mutex::default());
         let mut assistant = Assistant::new(Parts {
             voice,
             stt: stt.clone(),
@@ -340,6 +352,12 @@ impl Room {
             remote: remote_queue,
             background,
             today: daemon_system::today,
+            reminders: memory.clone(),
+            notifier: Arc::new(FakeNotifier(Arc::clone(&notified))),
+            clock: {
+                let (start, base) = (now(), std::time::SystemTime::now());
+                Arc::new(move || base + (now() - start))
+            },
             muted_file: directory.join("muted"),
         })
         .unwrap();
@@ -359,6 +377,7 @@ impl Room {
             remote,
             config_file,
             done,
+            notified,
             service,
         }
     }

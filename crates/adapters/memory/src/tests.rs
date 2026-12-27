@@ -251,3 +251,38 @@ async fn a_damaged_or_busy_database_is_only_an_error() {
         Err(MemoryError::Busy)
     ));
 }
+
+#[tokio::test]
+async fn reminders_are_added_to_an_older_database() {
+    let directory = std::env::temp_dir().join(format!("daemon-reminders-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("memory.db");
+    let old = Connection::open(&file).unwrap();
+    old.execute_batch(SCHEMA).unwrap();
+    old.execute_batch(
+        "INSERT INTO memories (content, updated_at) VALUES ('gosta de café', 1);
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+    drop(old);
+
+    let store = SqliteMemory::new(file.clone());
+    assert_eq!(store.permanent().await.unwrap().len(), 1);
+    let due = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let reminder = |text: &str| NewReminder {
+        text: text.to_owned(),
+        due,
+    };
+    let id = store.schedule(reminder("beber água")).await.unwrap();
+    assert!(matches!(
+        store.schedule(reminder("a senha é abc123")).await,
+        Err(MemoryError::ContainsSecret)
+    ));
+    let reopened = SqliteMemory::new(file);
+    let found = reopened.scheduled().await.unwrap();
+    assert_eq!((found.len(), found[0].due), (1, due));
+    reopened.dismiss(id).await.unwrap();
+    assert!(reopened.scheduled().await.unwrap().is_empty());
+    fs::remove_dir_all(directory).unwrap();
+}

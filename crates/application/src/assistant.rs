@@ -7,6 +7,7 @@ mod lifecycle;
 mod listening;
 mod memories;
 mod reasoning;
+mod reminders;
 mod remote;
 mod requests;
 mod speaking;
@@ -14,6 +15,7 @@ mod speaking;
 pub use self::{
     indicator::meter,
     listening::{matcher, second_look},
+    reminders::Clock,
 };
 
 use std::{
@@ -33,6 +35,7 @@ use daemon_domain::{
     listening::{AudioInput, SpeechEvent, UtteranceId},
     memory::{MemoryId, MemoryStore},
     model::LanguageModel,
+    reminder::{Notifier, ReminderStore},
     speech::{SpeechToText, SttError, Transcript},
     state::AssistantState,
     wake::WakeMatcher,
@@ -52,7 +55,7 @@ use crate::{
     voice::Voice,
 };
 
-use self::{capture::Capture, interruption::Called, requests::note};
+use self::{capture::Capture, interruption::Called, reminders::Reminders, requests::note};
 
 const REPLY_PATIENCE: Duration = Duration::from_millis(700);
 
@@ -73,6 +76,9 @@ pub struct Parts {
     pub remote: mpsc::Receiver<RemoteRequest>,
     pub background: Background,
     pub today: fn() -> Result<String, ToolError>,
+    pub reminders: Arc<dyn ReminderStore>,
+    pub notifier: Arc<dyn Notifier>,
+    pub clock: Clock,
     pub muted_file: PathBuf,
 }
 
@@ -90,6 +96,7 @@ pub struct Assistant {
     agent: Arc<Agent>,
     history: History,
     memory: Arc<dyn MemoryStore>,
+    reminders: Reminders,
     last_memory: Option<(MemoryId, String)>,
     resumed: Option<memories::Resumed>,
     saving: Option<JoinHandle<()>>,
@@ -194,6 +201,9 @@ impl Assistant {
             remote,
             background,
             today,
+            reminders,
+            notifier,
+            clock,
             muted_file,
         } = parts;
         let specs = tools.iter().map(|tool| tool.spec()).collect();
@@ -221,6 +231,7 @@ impl Assistant {
             history: History::new(Duration::from_secs(
                 config.memory.conversation_idle_minutes * 60,
             )),
+            reminders: Reminders::new(reminders, notifier, clock),
             memory,
             last_memory: None,
             resumed: None,
@@ -257,10 +268,16 @@ impl Assistant {
         self.prepare_model();
         self.enter(AssistantState::Idle);
         self.publish();
+        self.reminders.load().await;
         while !self.quitting {
             self.settle();
             self.hushed = false;
             let deadline = self.deadline().filter(|_| self.heard.is_none());
+            let reminder = self
+                .reminders
+                .next()
+                .filter(|_| self.can_remind())
+                .map(|left| now() + left);
             tokio::select! {
                 biased;
                 event = self.events.recv() => match event {
@@ -275,6 +292,7 @@ impl Assistant {
                     None => bail!("o canal de controle foi encerrado"),
                 },
                 Some(request) = self.remote.recv() => self.on_remote(request).await,
+                () = sleep_until(reminder) => self.on_reminder().await,
                 () = sleep_until(deadline) => self.on_deadline().await,
             }
         }

@@ -12,13 +12,14 @@ use daemon_domain::{
         Conversation, ConversationId, ConversationRecord, MemoryError, MemoryId, MemoryItem,
         MemoryQuery, MemoryScope, MemoryStore, NewMemory,
     },
+    reminder::{NewReminder, Reminder, ReminderId, ReminderStore},
     secrets::reveals_secret,
     text::relevance,
 };
 use rusqlite::{Connection, ErrorCode, Row, Transaction, params};
 
 const BUSY: Duration = Duration::from_secs(2);
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const SCHEMA: &str = "
     CREATE TABLE conversations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -26,7 +27,6 @@ const SCHEMA: &str = "
         summary TEXT NOT NULL,
         updated_at INTEGER NOT NULL
     ) STRICT;
-    -- A memory without a conversation is permanent.
     CREATE TABLE memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         conversation_id INTEGER REFERENCES conversations (id) ON DELETE CASCADE,
@@ -34,6 +34,13 @@ const SCHEMA: &str = "
         updated_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX memories_by_conversation ON memories (conversation_id);
+";
+const REMINDERS: &str = "
+    CREATE TABLE reminders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        content TEXT NOT NULL,
+        due_at INTEGER NOT NULL
+    ) STRICT;
 ";
 
 #[derive(Debug, Clone)]
@@ -87,9 +94,12 @@ fn open(path: &Path) -> Result<Connection, MemoryError> {
         .map_err(failed)?;
     match version {
         VERSION => {}
-        0 => {
+        0 | 1 => {
             let transaction = connection.transaction().map_err(failed)?;
-            transaction.execute_batch(SCHEMA).map_err(failed)?;
+            if version == 0 {
+                transaction.execute_batch(SCHEMA).map_err(failed)?;
+            }
+            transaction.execute_batch(REMINDERS).map_err(failed)?;
             transaction
                 .pragma_update(None, "user_version", VERSION)
                 .map_err(failed)?;
@@ -125,8 +135,11 @@ fn failed(error: rusqlite::Error) -> MemoryError {
 }
 
 fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    millis(SystemTime::now())
+}
+
+fn millis(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .unwrap_or_default()
@@ -167,6 +180,57 @@ fn clean(content: &str) -> Result<String, MemoryError> {
         return Err(MemoryError::ContainsSecret);
     }
     Ok(content.trim().to_owned())
+}
+
+#[async_trait]
+impl ReminderStore for SqliteMemory {
+    async fn schedule(&self, reminder: NewReminder) -> Result<ReminderId, MemoryError> {
+        let content = clean(&reminder.text)?;
+        let due = millis(reminder.due);
+        self.run(move |database| {
+            database
+                .execute(
+                    "INSERT INTO reminders (content, due_at) VALUES (?1, ?2)",
+                    params![content, due],
+                )
+                .map_err(failed)?;
+            Ok(ReminderId(database.last_insert_rowid()))
+        })
+        .await
+    }
+
+    async fn scheduled(&self) -> Result<Vec<Reminder>, MemoryError> {
+        self.run(|database| {
+            let mut statement = database
+                .prepare("SELECT id, content, due_at FROM reminders ORDER BY id")
+                .map_err(failed)?;
+            let rows = statement
+                .query_map([], |row| {
+                    let due: i64 = row.get(2)?;
+                    Ok(Reminder {
+                        id: ReminderId(row.get(0)?),
+                        text: row.get(1)?,
+                        due: UNIX_EPOCH + Duration::from_millis(due.unsigned_abs()),
+                    })
+                })
+                .map_err(failed)?;
+            rows.collect::<Result<_, _>>().map_err(failed)
+        })
+        .await
+    }
+
+    async fn dismiss(&self, id: ReminderId) -> Result<(), MemoryError> {
+        self.run(move |database| {
+            match database
+                .execute("DELETE FROM reminders WHERE id = ?1", [id.0])
+                .map_err(failed)?
+            {
+                0 => Err(MemoryError::NotFound),
+                _ => Ok(()),
+            }
+        })
+        .await
+    }
 }
 
 #[async_trait]

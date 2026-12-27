@@ -60,6 +60,8 @@ With the microphone on, just talk:
 | "Abre o Spotify" | Opens an application |
 | "Acha o PDF mais recente e abre" | Finds a file and opens it |
 | "Lembra que a reunião é na quinta" | Keeps a memory |
+| "Me lembra de ligar para a Ana às 15h" | Speaks up and notifies you on time |
+| "Coloca um timer de 10 minutos" | Starts a timer |
 | "Desliga o computador" | Asks for "confirmo" first |
 | "Para" | Stops the answer |
 

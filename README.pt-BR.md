@@ -42,6 +42,8 @@ Com o microfone ligado, é só falar:
 - "Abre o Spotify."
 - "Acha o PDF mais recente e abre."
 - "Lembra que a reunião é na quinta."
+- "Me lembra de ligar para a Ana às 15h."
+- "Coloca um timer de 10 minutos."
 - "Para." interrompe a resposta.
 - "Desliga o microfone."
 - "Pode encerrar." fecha o Daemon.

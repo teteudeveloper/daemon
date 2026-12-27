@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result};
@@ -24,7 +24,7 @@ use daemon_domain::{
 };
 use daemon_memory::SqliteMemory;
 use daemon_speech::Whisper;
-use daemon_system::AuditLog;
+use daemon_system::{AuditLog, DesktopNotifier};
 use tokio::sync::{mpsc, watch};
 
 use crate::engines;
@@ -102,6 +102,7 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
     let screen = Arc::new(Screen {
         started: Mutex::new(Instant::now()),
     });
+    let memory = Arc::new(SqliteMemory::new(paths.memory_file()));
     let mut assistant = Assistant::new(Parts {
         voice: Voice {
             normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
@@ -115,7 +116,10 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         input: Arc::new(Nothing),
         events: mpsc::channel(1).1,
         model: Arc::new(engines::model(&config)?),
-        memory: Arc::new(SqliteMemory::new(paths.memory_file())),
+        memory: memory.clone(),
+        reminders: memory,
+        notifier: Arc::new(DesktopNotifier),
+        clock: Arc::new(SystemTime::now),
         tools: engines::tools(
             &config,
             &engines::boundaries(&config, &paths),
