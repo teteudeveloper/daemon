@@ -41,7 +41,7 @@ enabled = true
 private_terms = []
 
 [security]
-confirmation_seconds = 8
+confirmation_seconds = 15
 confirmation_words = ["confirmo"]
 allowed_directories = ["~"]
 excluded_directories = ["~/.ssh", "~/.gnupg"]

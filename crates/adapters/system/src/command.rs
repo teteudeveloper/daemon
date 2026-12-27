@@ -197,6 +197,34 @@ impl Program {
     }
 }
 
+fn exists(program: &str) -> Result<(), ToolError> {
+    if program.contains('/') {
+        return if Path::new(program).exists() {
+            Ok(())
+        } else {
+            Err(ToolError::Refused(format!(
+                "não existe o programa {program}"
+            )))
+        };
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if folders.iter().any(|folder| folder.join(program).is_file()) {
+        return Ok(());
+    }
+    let similar = folders
+        .iter()
+        .filter_map(|folder| folder.read_dir().ok())
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .find(|name| !program.is_empty() && name.starts_with(&format!("{program}-")));
+    Err(ToolError::Refused(match similar {
+        Some(similar) => format!("não existe o programa {program}, mas existe {similar}"),
+        None => format!("não existe o programa {program}"),
+    }))
+}
+
 fn confirm(line: &str, refusal: Option<&str>) -> Risk {
     let refusal = refusal.or_else(|| {
         (line.chars().count() > MAX_SPOKEN)
@@ -227,7 +255,8 @@ impl Tool for RunCommand {
         ToolSpec {
             name: Self::NAME.to_owned(),
             description: "Runs a Linux command. Only when the user asks for a command, or when no \
-                          other tool does what they asked"
+                          other tool does what they asked. Never to open or close applications: use \
+                          open_application and close_application, even if they mention the terminal"
                 .to_owned(),
             parameters: json!({
                 "type": "object",
@@ -246,7 +275,11 @@ impl Tool for RunCommand {
     }
 
     async fn resolve(&self, args: Value) -> Result<Value, ToolError> {
-        Ok(json!(parse::<Program>(&args)?.separated()?))
+        let asked = parse::<Program>(&args)?.separated()?;
+        if blocked::reason(&self.sandbox.home, &asked.program, &asked.args).is_none() {
+            exists(&asked.program)?;
+        }
+        Ok(json!(asked))
     }
 
     fn assess(&self, args: &Value) -> Risk {

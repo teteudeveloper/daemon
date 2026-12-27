@@ -5,22 +5,27 @@ use daemon_domain::{
     audit::{AuditEntry, Stage},
     language::Language,
     state::AssistantState,
+    text::fold,
 };
 
 use crate::translation::{Phrase, is_confirmed_in, translate};
+use crate::understanding::noise::is_noise;
 
 use super::{Assistant, Request, Said, note, now};
 
+const ENDING: Duration = Duration::from_secs(2);
+const MAX_QUESTIONS: u32 = 4;
 const REMOTE_DELAY: Duration = Duration::from_secs(7);
 
 impl Assistant {
     pub(super) async fn ask(&mut self, pending: PendingAction, request: Request) {
-        let called = self.config.assistant.vocative();
-        let question = format!("{} Confirma{called}?", pending.description());
+        let question = format!("{} Confirma?", pending.description());
+        self.asking = true;
         let said = match self.question_abroad(pending.description()).await {
             Some(question) => self.say_in(&question, &self.language.clone()).await,
             None => self.say_in(&question, &Language::Portuguese).await,
         };
+        self.asking = false;
         match said {
             Said::Heard => {}
             Said::Failed => {
@@ -36,7 +41,7 @@ impl Assistant {
                 return;
             }
         }
-        self.asked_again = false;
+        self.questions = 1;
         self.turn = Some(request);
         self.await_reply(pending.question_finished(now(), self.window()));
     }
@@ -51,11 +56,14 @@ impl Assistant {
     }
 
     pub(super) async fn ask_again(&mut self, awaiting: AwaitingAction) {
-        self.asked_again = true;
+        self.questions += 1;
         let called = self.config.assistant.vocative();
         let word = &self.config.security.confirmation_words[0];
         let text = format!("Não entendi{called}. Diga {word} ou cancela.");
-        match self.say_phrase(Phrase::AskAgain, &text).await {
+        self.asking = true;
+        let said = self.say_phrase(Phrase::AskAgain, &text).await;
+        self.asking = false;
+        match said {
             Said::Heard => self.await_reply(awaiting.question_repeated(now(), self.window())),
             Said::Failed => {
                 self.turn = None;
@@ -83,8 +91,15 @@ impl Assistant {
             expires_at: awaiting.expires_at(),
         });
         self.pending = Some(awaiting);
-        self.heard = None;
-        self.listening_since = now();
+        let question = self.voice.saying();
+        self.heard.take_if(|heard| {
+            !heard.overlaps
+                || now().duration_since(heard.at) > ENDING
+                || self.rules.is_mentioned_in(&question)
+        });
+        if self.heard.is_none() {
+            self.listening_since = now();
+        }
     }
 
     pub(super) fn forsake(&mut self, awaiting: &AwaitingAction, reason: &str) {
@@ -97,13 +112,17 @@ impl Assistant {
         }
     }
 
-    pub(super) async fn on_reply(&mut self, spoken: &str, heard_at: Instant) {
+    pub(super) async fn on_reply(&mut self, spoken: &str, heard_at: Instant, overlaps: bool) {
         let Some(awaiting) = self.pending.take() else {
             self.enter(AssistantState::Idle);
             return;
         };
         let called = self.config.assistant.vocative();
-        let reply = match self.rules.read(spoken) {
+        let reply = match if overlaps {
+            self.rules.read_exactly(spoken)
+        } else {
+            self.rules.read(spoken)
+        } {
             Reply::Unrecognized if self.is_foreign() && is_confirmed_in(spoken, &self.language) => {
                 Reply::Confirm
             }
@@ -144,11 +163,17 @@ impl Assistant {
                 )
                 .await;
             }
-            Resolution::StillWaiting(awaiting) if spoken.is_empty() || self.asked_again => {
+            Resolution::StillWaiting(awaiting) if overlaps || self.is_enough(spoken) => {
                 self.pending = Some(awaiting);
             }
             Resolution::StillWaiting(awaiting) => self.ask_again(awaiting).await,
         }
+    }
+
+    fn is_enough(&self, spoken: &str) -> bool {
+        spoken.is_empty()
+            || self.questions >= MAX_QUESTIONS
+            || (self.questions > 1 && is_noise(spoken, false) && fold(spoken) != "sim")
     }
 
     pub(super) fn record_answer(&self, awaiting: &AwaitingAction, stage: Stage) {

@@ -19,6 +19,8 @@ use tokio::sync::mpsc;
 use self::{remember::Keepsake, sentences::Sentences};
 
 const CORRECTIONS: u32 = 1;
+const REPEATED: &str = "this exact call already failed: do not repeat it. Use another tool, or say \
+                        what went wrong";
 const FAILURE_NOTICE: &str = "(Aviso do sistema: uma das ferramentas falhou, e isso ainda não foi \
                               dito. Diga em uma frase o que não deu certo.)";
 const NOTICE: &str = "(Aviso do sistema: nada foi feito ainda, porque nenhuma ferramenta foi \
@@ -53,6 +55,8 @@ pub struct Turn {
     notified: bool,
     exposed: bool,
     foreign: bool,
+    current: Option<ToolCall>,
+    failed: Vec<ToolCall>,
 }
 
 const ONLINE: &[&str] = &["web_search", "weather"];
@@ -71,6 +75,8 @@ impl Turn {
             notified: false,
             exposed: false,
             foreign: false,
+            current: None,
+            failed: Vec::new(),
         }
     }
 
@@ -95,8 +101,9 @@ impl Turn {
         let mut turn = Self::new(request);
         turn.messages.push(ChatMessage::Assistant {
             text: String::new(),
-            tool_calls: vec![call],
+            tool_calls: vec![call.clone()],
         });
+        turn.current = Some(call);
         turn
     }
 
@@ -108,6 +115,8 @@ impl Turn {
 
     pub fn failed(&mut self, tool: &str, reason: &str) {
         self.failing.push(tool.to_owned());
+        self.failed
+            .extend(self.current.take().filter(|call| call.tool == tool));
         self.result(tool, json!({ "error": reason }));
     }
 
@@ -261,6 +270,14 @@ impl Agent {
             if turn.called > self.max_calls {
                 return Step::TooManyCalls;
             }
+            if turn.failed.contains(&call) {
+                turn.failed(&call.tool, REPEATED);
+                turn.mistakes += 1;
+                if turn.mistakes > CORRECTIONS {
+                    return Step::Confused;
+                }
+                continue;
+            }
             let problem = match self.tools.iter().find(|spec| spec.name == call.tool) {
                 Some(_)
                     if turn.exposed && (!turn.ordered || ONLINE.contains(&call.tool.as_str())) =>
@@ -271,6 +288,7 @@ impl Agent {
                 None => Some("this tool does not exist".to_owned()),
             };
             let Some(problem) = problem else {
+                turn.current = Some(call.clone());
                 return Step::Call(call);
             };
             turn.failed(&call.tool, &problem);

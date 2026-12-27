@@ -112,3 +112,19 @@ avoids = ["pesquis"]
 [[case]]
 ask = ["Obrigado!"]
 avoids = ["pesquis", "não entendi"]
+
+[[case]]
+ask = ["fecha o Firefox pelo terminal"]
+calls = ["close_application"]
+
+[[case]]
+ask = ["fecha todas as janelas do Firefox"]
+calls = ["close_application"]
+
+[[case]]
+ask = ["executa o comando uptime no terminal"]
+confirms = true
+
+[[case]]
+ask = ["roda no terminal o comando para ver o espaço em disco"]
+confirms = true

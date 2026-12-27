@@ -1,5 +1,7 @@
 use anyhow::Result;
-use daemon_domain::{language::Language, model::ToolCall, state::AssistantState, tool_names};
+use daemon_domain::{
+    approval::Reply, language::Language, model::ToolCall, state::AssistantState, tool_names,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -26,6 +28,12 @@ impl Assistant {
         }
         if self.history.ends_at().is_some_and(|end| now() >= end) {
             self.end_conversation();
+        }
+        if self.rules.read(request) == Reply::Confirm {
+            let called = self.config.assistant.vocative();
+            self.respond(&format!("Não tem nada esperando confirmação{called}."))
+                .await;
+            return;
         }
         let foreign = self.is_foreign();
         let understood = if let Some(known) = known(request).filter(|_| foreign) {

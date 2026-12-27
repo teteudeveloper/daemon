@@ -17,7 +17,7 @@ use super::{
     now, second_look,
 };
 
-const ECHO_TAIL: Duration = Duration::from_millis(250);
+pub(super) const ECHO_TAIL: Duration = Duration::from_millis(250);
 const MAX_UNNAMED: u32 = 3;
 const TITLE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
@@ -184,8 +184,10 @@ impl Assistant {
             });
             return;
         }
-        self.capture.set_mode(InputMode::Paused);
-        tokio::time::sleep(ECHO_TAIL).await;
+        if !(self.asking && self.is_open()) {
+            self.capture.set_mode(InputMode::Paused);
+            tokio::time::sleep(ECHO_TAIL).await;
+        }
         self.capture.set_mode(InputMode::Listening);
         self.heard = None;
         self.listening_since = now();

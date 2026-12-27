@@ -2,6 +2,15 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Fixed
+
+- A command that failed after being confirmed was proposed again and again
+- "confirmo" said together with the end of the question was ignored
+- "sim, confirmo" and "confirma" are understood
+- Commands that do not exist are refused before asking for a confirmation
+
 ## [0.1.0] - 2026-12-27
 
 ### Added

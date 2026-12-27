@@ -113,7 +113,7 @@ impl Assistant {
         };
         let _ = reply.send(RemoteEvent::Heard(request.clone())).await;
         if self.pending.is_some() {
-            self.on_reply(&request, at).await;
+            self.on_reply(&request, at, false).await;
         } else if !is_noise(&request, false) {
             self.on_request(&request).await;
         }

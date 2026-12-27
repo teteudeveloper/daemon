@@ -247,6 +247,9 @@ impl Tool for FakeTool {
         _: ToolContext,
     ) -> Result<ToolOutcome, ToolError> {
         let args = action.into_args_for(self.name)?;
+        if args["query"] == "falha" {
+            return Err(ToolError::Refused("deu errado".to_owned()));
+        }
         self.done
             .lock()
             .unwrap()
@@ -588,7 +591,7 @@ async fn a_misheard_confirmation_can_be_repeated() {
 async fn silence_cancels() {
     let room = Room::new("silence");
     room.say("Daemon, agora seu nome é Jarvis").await;
-    let said = room.wait(10).await;
+    let said = room.wait(18).await;
     assert_eq!(said[0], "Não ouvi a confirmação, senhor Carlos.");
     room.say("Confirmo").await;
     assert_eq!(room.saved_name(), None);
@@ -654,7 +657,7 @@ async fn safe_actions_run_at_once_and_are_recorded() {
 async fn risky_actions_run_only_after_the_exact_word_and_only_once() {
     let room = Room::new("risky");
     let question = room.say("Daemon, desliga o computador").await.join(" ");
-    assert!(question.contains("Confirma, senhor Carlos?"), "{question}");
+    assert!(question.contains("Confirma?"), "{question}");
     assert!(room.done().is_empty());
     room.say("Sim").await;
     assert!(room.done().is_empty());
@@ -671,7 +674,7 @@ async fn unconfirmed_actions_never_run() {
     room.say("Daemon, reinicia o computador").await;
     room.say("Não").await;
     room.say("Daemon, desliga o computador").await;
-    room.wait(10).await;
+    room.wait(18).await;
     room.say("Daemon, confirmo").await;
     assert!(room.done().is_empty());
     assert_eq!(room.audited(), ["power cancelled", "power expired"]);
@@ -743,7 +746,7 @@ async fn the_model_goes_on_after_a_confirmation() {
         .say("Daemon, some com a nota e me deixa ouvir melhor")
         .await
         .join(" ");
-    assert!(question.contains("Confirma, senhor Carlos?"), "{question}");
+    assert!(question.contains("Confirma?"), "{question}");
     assert!(room.done().is_empty());
     assert_eq!(room.say("Confirmo").await, ["Tudo pronto."]);
     assert_eq!(
@@ -1372,4 +1375,48 @@ async fn recent_things_are_searched_before_answering() {
         kept.contains("already used") && !kept.contains("Feito."),
         "{kept}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_command_is_not_asked_again() {
+    let room = Room::open("failed-command");
+    room.model.calls("trash_file", json!({ "query": "falha" }));
+    room.model.calls("trash_file", json!({ "query": "falha" }));
+    room.model.says("Não consegui apagar.");
+    room.say("some com a nota").await;
+    let said = room.say("confirmo").await.join(" ");
+    assert!(said.contains("Não consegui apagar"), "{said}");
+    assert!(!said.contains("Confirma"), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_starts_with_the_end_of_the_question_counts() {
+    let room = Room::open("eager");
+    let speech = room.begin("desliga o computador").await;
+    room.finish(speech).await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let speech = room.begin("confirmo").await;
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    room.finish(speech).await;
+    room.wait(2).await;
+    assert_eq!(room.done().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_confirmation_is_explained() {
+    let room = Room::open("nothing-pending");
+    let said = room.say("confirmo").await.join(" ");
+    assert!(said.contains("nada esperando confirmação"), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_keeps_asking_for_the_word() {
+    let room = Room::open("yes-yes");
+    room.say("desliga o computador").await;
+    for _ in 0..2 {
+        let said = room.say("sim").await.join(" ");
+        assert!(said.contains("Diga confirmo ou cancela"), "{said}");
+    }
+    room.say("sim, confirmo").await;
+    assert_eq!(room.done().len(), 1);
 }

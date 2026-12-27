@@ -75,7 +75,7 @@ Unknown options are rejected, and all invalid values are listed together.
 
 | Option | Default | Description |
 |---|---|---|
-| `confirmation_seconds` | `8` | Time to confirm an action, from 1 to 60 |
+| `confirmation_seconds` | `15` | Time to confirm an action, from 1 to 60 |
 | `confirmation_words` | `["confirmo"]` | Weak words such as "sim" are rejected |
 | `allowed_directories` | `["~"]` | Where files can be found |
 | `excluded_directories` | `["~/.ssh", "~/.gnupg"]` | Added to the ones that are always protected, such as keyrings and browser profiles |

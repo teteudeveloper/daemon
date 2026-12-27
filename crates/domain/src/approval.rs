@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     action::{ActionId, Risk, Tool, ToolError},
-    text::fold,
+    text::{fold, similarity},
 };
 
 #[derive(Debug)]
@@ -158,6 +158,21 @@ const CANCEL_WORDS: &[&str] = &[
     "nao", "cancela", "cancelar", "cancele", "no", "cancel", "annulla",
 ];
 
+const USUAL_WORD: &str = "confirmo";
+const USUAL_FORMS: &[&str] = &[
+    "confirma",
+    "confirmado",
+    "confirmar",
+    "confirmou",
+    "com firmo",
+];
+
+const POLITE_WORDS: &[&str] = &[
+    "sim", "eu", "pode", "claro", "ok", "ta", "bom", "por", "favor", "isso", "agora", "ja",
+];
+
+const SIMILAR: f64 = 0.7;
+
 const WEAK_WORDS: &[&str] = &[
     "sim", "ta", "ok", "okay", "yes", "si", "uhum", "aham", "isso",
 ];
@@ -204,14 +219,38 @@ impl ConfirmationRules {
     }
 
     pub fn read(&self, spoken: &str) -> Reply {
+        let usual = self.accepted.iter().any(|word| word == USUAL_WORD);
+        self.read_with(spoken, if usual { USUAL_FORMS } else { &[] })
+    }
+
+    pub fn read_exactly(&self, spoken: &str) -> Reply {
+        self.read_with(spoken, &[])
+    }
+
+    fn read_with(&self, spoken: &str, forms: &[&str]) -> Reply {
         let folded = fold(spoken);
-        if has_cancel_word(&folded) {
-            Reply::Cancel
-        } else if self.accepted.contains(&folded) {
+        if has_cancel_word(&folded) || similarity(&folded, "cancela") >= SIMILAR {
+            return Reply::Cancel;
+        }
+        let is_accepted =
+            |text: &str| self.accepted.iter().any(|word| word == text) || forms.contains(&text);
+        let mut words: Vec<&str> = folded
+            .split(' ')
+            .filter(|word| !POLITE_WORDS.contains(word))
+            .collect();
+        words.dedup();
+        if is_accepted(&folded) || is_accepted(&words.join(" ")) {
             Reply::Confirm
         } else {
             Reply::Unrecognized
         }
+    }
+
+    pub fn is_mentioned_in(&self, text: &str) -> bool {
+        let text = format!(" {} ", fold(text));
+        self.accepted
+            .iter()
+            .any(|word| text.contains(&format!(" {word} ")))
     }
 }
 
@@ -344,7 +383,25 @@ mod tests {
         for spoken in ["sim", "tá", "", "hum", "eu acho que confirmo"] {
             assert_eq!(rules.read(spoken), Reply::Unrecognized, "{spoken}");
         }
-        for spoken in ["Não", "cancela", "não confirmo"] {
+        for spoken in [
+            "Sim, confirmo.",
+            "eu confirmo",
+            "Confirmo, confirmo!",
+            "confirma",
+            "Confirmado.",
+        ] {
+            assert_eq!(rules.read(spoken), Reply::Confirm, "{spoken}");
+        }
+        for spoken in ["confirma o quê?", "confirma depois", "confiro"] {
+            assert_eq!(rules.read(spoken), Reply::Unrecognized, "{spoken}");
+        }
+        assert_eq!(rules.read_exactly("confirma"), Reply::Unrecognized);
+        assert_eq!(rules.read_exactly("sim, confirmo"), Reply::Confirm);
+        assert!(rules.is_mentioned_in("Vou executar o comando: echo confirmo."));
+        assert!(!rules.is_mentioned_in("Vou desligar. Confirma?"));
+        let other = ConfirmationRules::new(&["autorizo"]).unwrap();
+        assert_eq!(other.read("confirma"), Reply::Unrecognized);
+        for spoken in ["Não", "cancela", "Concella.", "não confirmo"] {
             assert_eq!(rules.read(spoken), Reply::Cancel, "{spoken}");
         }
     }

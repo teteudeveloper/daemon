@@ -22,6 +22,7 @@ use super::{
     Assistant, Draft, Heard,
     interruption::{is_echo, takes_the_floor},
     now,
+    speaking::ECHO_TAIL,
 };
 
 const SECOND_LOOK_TOLERANCE: f64 = 0.1;
@@ -41,7 +42,9 @@ impl Assistant {
                     at,
                     accepted: false,
                     interrupts: false,
-                    overlaps: false,
+                    overlaps: self.pending.is_some()
+                        && at < self.listening_since + ECHO_TAIL
+                        && self.is_open(),
                     rejected: false,
                     draft: None,
                 });
@@ -206,7 +209,7 @@ impl Assistant {
         }
         match previous {
             AssistantState::AwaitingConfirmation { .. } => {
-                self.on_reply(&request, heard.at).await;
+                self.on_reply(&request, heard.at, heard.overlaps).await;
             }
             AssistantState::FollowUp { .. }
                 if itself || (is_noise(&request, true) && !was_named) =>
