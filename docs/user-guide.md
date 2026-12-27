@@ -10,13 +10,15 @@ Daemon decides from the words whether you are done. A complete request is answer
 - "Nova conversa" starts over, and "retoma a conversa sobre..." brings back an older one.
 - "Esquece isso", "esquece sobre..." and "apaga todas as memórias" erase what was kept.
 
-## Reminders and timers
+## Reminders, timers and agenda
 
 - "Me lembra de pagar a conta amanhã às 9"
 - "Me avisa daqui a meia hora"
 - "Coloca um timer de 10 minutos"
 - "Quais são os meus lembretes?"
 - "Cancela o lembrete da conta"
+- "Marca uma reunião com o João na sexta às 15h"
+- "O que eu tenho amanhã?"
 
 They survive a restart, are spoken on the computer even with the microphone off, and also show a notification. One that comes due while the assistant is closed is announced when it opens.
 
@@ -59,7 +61,9 @@ The browser warns about the certificate on the first visit, because your compute
 
 `daemond devices` lists paired devices, and `daemond disconnect` removes all of them.
 
-A paired device controls the computer. Pair only your own, and keep this off on public networks.
+The page has a large microphone button, a keyboard and a panel with volume, music, browser and screen lock. The sliders in the corner open the settings.
+
+A paired device controls the computer and can change those settings. Pair only your own, and keep this off on public networks.
 
 ## Indicator
 

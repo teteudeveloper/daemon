@@ -14,6 +14,7 @@ Assistente pessoal por voz para Linux que ouve, entende, age e responde no seu p
 - **Pergunta antes do que é arriscado.** A IA só propõe. Ações arriscadas exigem o seu "confirmo", e tudo fica registrado.
 - **Lembra do que você pedir**, e esquece de verdade quando você mandar.
 - **Funciona pelo celular**, em uma página criptografada na sua rede local.
+- **Aceita plugins**: um arquivo pequeno que descreve um comando.
 - **Pesquisa na internet** quando é preciso. Só a pergunta sai do computador.
 
 ## Instalar
@@ -32,7 +33,7 @@ cd daemon
 
 Sem placa da NVIDIA, use o pacote `ollama` no lugar de `ollama-cuda`. Sem nenhuma placa de vídeo dedicada, instale com `./scripts/install.sh --light`, que escolhe modelos menores. Eles respondem mais rápido no processador, mas erram mais.
 
-O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1,4 GB de voz e 2,5 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar. Depois, procure **Daemon** no menu de aplicativos.
+O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1,8 GB de voz e 3,4 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar. Depois, procure **Daemon** no menu de aplicativos.
 
 ## Usar
 
@@ -44,6 +45,7 @@ Com o microfone ligado, é só falar:
 - "Lembra que a reunião é na quinta."
 - "Me lembra de ligar para a Ana às 15h."
 - "Coloca um timer de 10 minutos."
+- "O que eu tenho amanhã?"
 - "Para." interrompe a resposta.
 - "Desliga o microfone."
 - "Pode encerrar." fecha o Daemon.

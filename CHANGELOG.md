@@ -20,3 +20,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `daemond set` to change settings
 - Lighter models for computers without a dedicated graphics card
 - Fixed set of requests to measure the language model
+- Agenda by day
+- Settings screen, on the phone and on the computer
+- Plugins described in a small file

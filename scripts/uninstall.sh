@@ -45,4 +45,4 @@ if [[ -d "$DATA" || -d "$CONFIG" ]]; then
     fi
 fi
 
-echo "A IA do Ollama não foi removida. Para apagá-la: ollama rm qwen3:4b-instruct"
+echo "A IA do Ollama não foi removida. Para apagá-la: ollama rm qwen3.5:4b"

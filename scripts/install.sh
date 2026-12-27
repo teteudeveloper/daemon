@@ -68,7 +68,7 @@ if [[ "$programs" != bin ]]; then
         cargo build --release --locked --package daemond --package daemon-orb
 fi
 
-echo "==> Verificando os modelos de voz (cerca de 1 GB na primeira vez)"
+echo "==> Verificando os modelos de voz (cerca de 1,8 GB na primeira vez)"
 ./scripts/download-models.sh "${light[@]}"
 
 if [[ "${1:-}" == --light ]]; then
@@ -103,7 +103,7 @@ if ! command -v ollama >/dev/null || ! ollama list >/dev/null 2>&1; then
     echo "aviso: o Ollama não está em execução. Os comandos diretos funcionam sem ele;"
     echo "       para conversar, inicie-o e execute: ollama pull $model"
 elif ! ollama show "$model" >/dev/null 2>&1; then
-    echo "==> Baixando a IA $model (de 1 a 2,5 GB)"
+    echo "==> Baixando a IA $model (de 1 a 3,4 GB)"
     ollama pull "$model"
 fi
 

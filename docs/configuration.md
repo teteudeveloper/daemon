@@ -8,6 +8,8 @@ daemond check-config
 systemctl --user restart daemond
 ```
 
+The most common options are also in the settings screen, which needs `remote.enabled`: right-click the application icon and choose **Configurações**, or tap the sliders on the phone page.
+
 Unknown options are rejected, and all invalid values are listed together.
 
 ## `[assistant]`
@@ -41,18 +43,18 @@ Unknown options are rejected, and all invalid values are listed together.
 
 | Option | Default | Description |
 |---|---|---|
-| `speed` | `1.0` | From 0.5 to 2.0 |
-| `pitch` | `1.0` | From 0.8 to 1.3. Higher is thinner |
+| `speed` | `1.0` | From 0.5 to 2.0. `erinome` ignores it |
+| `pitch` | `1.1` | From 0.8 to 1.3. Higher is thinner |
 | `steps` | `6` | From 2 to 30, only for Supertonic. More is better and slower |
 
-`[tts.voices]` has one voice for each language. `F1` to `F5` and `M1` to `M5` belong to Supertonic. Names such as `pf_dora` and `pm_alex` belong to Kokoro. The `pt-BR` voice decides which engine is loaded.
+`[tts.voices]` has one voice for each language. `erinome` is a Brazilian voice and only speaks Portuguese. `F1` to `F5` and `M1` to `M5` belong to Supertonic. Names such as `pf_dora` and `pm_alex` belong to Kokoro. The `pt-BR` voice decides which engine is loaded.
 
 ## `[llm]`
 
 | Option | Default | Description |
 |---|---|---|
 | `endpoint` | `"http://127.0.0.1:11434"` | Ollama server. Only addresses of this computer are accepted |
-| `model` | `"qwen3:4b-instruct"` | Must support tools |
+| `model` | `"qwen3.5:4b"` | Must support tools |
 | `max_tool_calls` | `6` | Tools used in a single request, from 1 to 6 |
 
 ## `[remote]`
@@ -101,6 +103,27 @@ Each routine is a phrase and up to 10 direct requests, done in order when you sa
 ```
 
 Requests that need a confirmation are skipped.
+
+## Plugins
+
+Each `.toml` file in `~/.config/daemon/plugins/` gives the language model one more tool. The file name, with only `a` to `z` and `_`, is the name of the plugin:
+
+```toml
+description = "Turns the light of a room on or off"
+command = ["/usr/local/bin/light", "{room}", "{state}"]
+confirm = false
+
+[parameters]
+room = "Name of the room, as in sala"
+state = "on or off"
+```
+
+- Each `{name}` becomes a single argument. No shell is involved, and values that start with `-` are refused.
+- The first line that the command prints is what the assistant says.
+- `confirm` is `true` by default, so the plugin only runs after "confirmo".
+- Plugins run with the same limits as other commands: no new privileges, one minute, 1 GB of memory and no access to protected directories.
+
+Restart the service after adding a plugin.
 
 ## Other files
 

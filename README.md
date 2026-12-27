@@ -9,6 +9,8 @@ A personal voice assistant for Linux that listens, understands, acts and answers
 
 > **Status: experimental.** Daemon is developed and tested on a single machine (CachyOS, COSMIC, NVIDIA RTX 3050). Expect rough edges elsewhere.
 
+![The phone page: idle, speaking, computer controls and settings](docs/images/phone.webp)
+
 ## Highlights
 
 - **Local by design.** Speech recognition, language model and voice run on your computer. Audio, transcripts and memories never leave it, except for devices you pair yourself.
@@ -17,6 +19,7 @@ A personal voice assistant for Linux that listens, understands, acts and answers
 - **Asks before anything risky.** The language model can only propose. Risky actions run after you say "confirmo", and every action is recorded.
 - **Remembers what you ask it to**, and forgets for real when told to.
 - **Works from your phone.** A web page on your local network, encrypted and paired with a one-time code.
+- **Extensible.** A plugin is a small file that describes a command.
 - **Looks things up.** News, exchange rates, sports, software versions and weather. Only the question is sent.
 
 The assistant understands and speaks **Brazilian Portuguese**. It can also chat in English, Spanish and Italian, but commands and fixed phrases exist only in Portuguese.
@@ -28,7 +31,7 @@ The assistant understands and speaks **Brazilian Portuguese**. It can also chat 
 | System | Linux with PipeWire and systemd | Arch-based, Wayland |
 | Memory | 8 GB | 16 GB |
 | Graphics | none, with slower answers | 6 GB of video memory with Vulkan |
-| Disk | 5 GB, plus about 5 GB to compile | |
+| Disk | 6 GB, plus about 5 GB to compile | |
 
 ## Install
 
@@ -46,7 +49,9 @@ cd daemon
 
 Without an NVIDIA card, use the `ollama` package instead of `ollama-cuda`. Without any dedicated graphics card, install with `./scripts/install.sh --light`, which picks smaller models. They answer faster on the processor but make more mistakes.
 
-The installer never uses `sudo`. It compiles the project, downloads the models (about 1.4 GB for speech and 2.5 GB for the language model) and installs everything in your home directory. Run it again to update.
+The installer never uses `sudo`. It compiles the project, downloads the models (about 1.8 GB for speech and 3.4 GB for the language model) and installs everything in your home directory. Run it again to update.
+
+There is also an [Arch package](packaging/aur/README.md) to build with `makepkg`.
 
 Then open **Daemon** from your application menu.
 
@@ -62,6 +67,7 @@ With the microphone on, just talk:
 | "Lembra que a reunião é na quinta" | Keeps a memory |
 | "Me lembra de ligar para a Ana às 15h" | Speaks up and notifies you on time |
 | "Coloca um timer de 10 minutos" | Starts a timer |
+| "O que eu tenho amanhã?" | Reads your agenda |
 | "Desliga o computador" | Asks for "confirmo" first |
 | "Para" | Stops the answer |
 

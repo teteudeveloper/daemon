@@ -4,7 +4,7 @@ Install the packages listed in the [README](../README.md#install), then:
 
 ```sh
 ./scripts/download-models.sh
-ollama pull qwen3:4b-instruct
+ollama pull qwen3.5:4b
 ```
 
 ## Checks
