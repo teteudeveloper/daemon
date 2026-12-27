@@ -66,6 +66,8 @@ async function launch(profile) {
     "--no-first-run",
     "--no-sandbox",
     "--mute-audio",
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
     "--ignore-certificate-errors",
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
@@ -95,6 +97,7 @@ function page(send) {
     return result.value;
   };
   return {
+    send,
     evaluate,
     click: (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`),
     async until(expression, seconds = 10) {

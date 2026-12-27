@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{info, warn};
 
 use crate::{
-    Access, ControlRequest, RemoteEvent, RemoteInput, RemoteRequest, address,
+    Access, ControlRequest, Preferences, RemoteEvent, RemoteInput, RemoteRequest, Values, address,
     certificate::Certificates,
 };
 
@@ -48,6 +48,7 @@ pub struct Remote {
     pub requests: mpsc::Sender<RemoteRequest>,
     pub controls: mpsc::Sender<ControlRequest>,
     pub status: watch::Receiver<Status>,
+    pub preferences: Arc<dyn Preferences>,
 }
 
 #[derive(Debug)]
@@ -61,6 +62,7 @@ type Shared = State<Arc<Context>>;
 #[derive(Debug)]
 pub struct Server {
     listener: std::net::TcpListener,
+    local: std::net::TcpListener,
     tls: RustlsConfig,
     certificates: Certificates,
     address: Option<Ipv4Addr>,
@@ -74,9 +76,12 @@ pub fn bind(remote: Remote, port: u16) -> io::Result<Server> {
     let address = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
     let listener = std::net::TcpListener::bind(address)?;
     listener.set_nonblocking(true)?;
+    let local = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port.saturating_add(1)))?;
+    local.set_nonblocking(true)?;
     info!(port, "other devices can connect");
     Ok(Server {
         listener,
+        local,
         tls: RustlsConfig::from_config(Arc::new(tls)),
         router: router(remote),
         certificates,
@@ -94,9 +99,9 @@ impl Server {
         let service = self
             .router
             .into_make_service_with_connect_info::<SocketAddr>();
-        axum_server::from_tcp_rustls(self.listener, self.tls)?
-            .serve(service)
-            .await
+        let local = axum_server::from_tcp(self.local)?.serve(service.clone());
+        let secure = axum_server::from_tcp_rustls(self.listener, self.tls)?.serve(service);
+        tokio::try_join!(local, secure).map(drop)
     }
 }
 
@@ -131,6 +136,7 @@ fn router(remote: Remote) -> Router {
         .route("/api/status", get(status))
         .route("/api/ask", post(ask))
         .route("/api/stop", post(stop))
+        .route("/api/settings", get(settings).post(change_settings))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&context),
             only_paired,
@@ -184,6 +190,10 @@ fn router(remote: Remote) -> Router {
                     include_str!("../../../../packaging/daemon.svg"),
                 )
             }),
+        )
+        .route(
+            "/arrow.svg",
+            get(|| asset("image/svg+xml", include_str!("../assets/arrow.svg"))),
         )
         .route(
             "/manifest.json",
@@ -364,6 +374,24 @@ async fn control(context: &Context, command: ControlCommand) -> Response {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "o Daemon está encerrando");
     }
     Json(json!({})).into_response()
+}
+
+async fn settings(State(context): Shared) -> Response {
+    match context.remote.preferences.current() {
+        Ok(values) => Json(values).into_response(),
+        Err(reason) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &reason),
+    }
+}
+
+async fn change_settings(State(context): Shared, Json(values): Json<Values>) -> Response {
+    let preferences = &context.remote.preferences;
+    match preferences.change(&values) {
+        Ok(()) => {
+            preferences.apply();
+            Json(json!({})).into_response()
+        }
+        Err(reason) => refuse(StatusCode::BAD_REQUEST, &reason),
+    }
 }
 
 async fn stop(State(context): Shared) -> Response {

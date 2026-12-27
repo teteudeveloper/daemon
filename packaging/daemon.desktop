@@ -9,11 +9,15 @@ Terminal=false
 StartupNotify=false
 Categories=Utility;Accessibility;
 Keywords=voz;assistente;microfone;
-Actions=toggle;connect;quit;
+Actions=toggle;settings;connect;quit;
 
 [Desktop Action toggle]
 Name=Ligar ou desligar o microfone
 Exec=@BIN@/daemond toggle
+
+[Desktop Action settings]
+Name=Configurações
+Exec=@BIN@/daemond settings
 
 [Desktop Action connect]
 Name=Conectar outro aparelho

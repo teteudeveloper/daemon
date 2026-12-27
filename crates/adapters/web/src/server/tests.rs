@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use axum::http::Request as HttpRequest;
 use tower::ServiceExt;
 
@@ -5,6 +7,25 @@ use super::*;
 use crate::access::tests::access;
 
 const NEAR: &str = "192.168.0.20:5000";
+
+#[derive(Debug)]
+struct Memo(Mutex<Values>);
+
+impl Preferences for Memo {
+    fn current(&self) -> Result<Values, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn change(&self, values: &Values) -> Result<(), String> {
+        if values.contains_key("forbidden") {
+            return Err("não pode".to_owned());
+        }
+        self.0.lock().unwrap().extend(values.clone());
+        Ok(())
+    }
+
+    fn apply(&self) {}
+}
 
 struct Site {
     router: Router,
@@ -26,6 +47,7 @@ impl Site {
             requests,
             controls,
             status,
+            preferences: Arc::new(Memo(Mutex::default())),
         });
         Self {
             router,
@@ -173,4 +195,29 @@ async fn the_key_stays_out_of_reach_of_scripts() {
         assert!(cookie.contains(needed), "{cookie}");
     }
     std::fs::remove_dir_all(site.access.directory()).unwrap();
+}
+
+#[tokio::test]
+async fn settings_are_read_and_changed_only_by_paired_devices() {
+    let site = Site::new("settings");
+    let key = site.key();
+    let change = |key: &str, body: &str| {
+        let mut request = request("POST", "/api/settings", key, body);
+        let kind = HeaderValue::from_static("application/json");
+        request.headers_mut().insert(header::CONTENT_TYPE, kind);
+        request
+    };
+    let answer = site.send(NEAR, change(&key, r#"{"a": 1}"#)).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let answer = site.send(NEAR, change(&key, r#"{"forbidden": 1}"#)).await;
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+    let answer = site.send(NEAR, change("other", r#"{"a": 2}"#)).await;
+    assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+    let answer = site
+        .send(NEAR, request("GET", "/api/settings", &key, ""))
+        .await;
+    let body = axum::body::to_bytes(answer.into_body(), 1_000)
+        .await
+        .unwrap();
+    assert_eq!(body, r#"{"a":1}"#);
 }

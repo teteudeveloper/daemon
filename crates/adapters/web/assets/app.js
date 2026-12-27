@@ -40,7 +40,7 @@ function rest() {
   if (!online) mood("offline", "Sem conexão com o computador");
   else if (!$("confirm").hidden) mood("confirming", "");
   else if (audio.isOpen) mood("listening", $("said").textContent ? "" : "Pode falar");
-  else mood("muted", audio.context ? "Microfone desligado" : "Toque para conversar");
+  else mood(audio.context ? "muted" : "idle", audio.context ? "Microfone desligado" : "Toque para conversar");
 }
 
 function mood(name, hint = "") {
@@ -218,8 +218,11 @@ $("orb").addEventListener("click", () => {
 
 $("microphone").addEventListener("click", toggle);
 
-$("text").addEventListener("input", () => {
-  $("send").hidden = !$("text").value.trim();
+$("keyboard").addEventListener("click", () => {
+  const opens = $("write").hidden;
+  $("write").hidden = !opens;
+  $("keyboard").setAttribute("aria-expanded", String(opens));
+  if (opens) $("text").focus();
 });
 
 $("write").addEventListener("submit", (event) => {
@@ -227,8 +230,65 @@ $("write").addEventListener("submit", (event) => {
   const text = $("text").value.trim();
   if (!text) return;
   $("text").value = "";
-  $("send").hidden = true;
   write(text);
+});
+
+$("controls").addEventListener("click", () => $("panel").showModal());
+for (const button of document.querySelectorAll("[data-close]")) {
+  button.addEventListener("click", () => button.closest("dialog").close());
+}
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog && event.offsetY < 0) dialog.close();
+  });
+}
+for (const button of document.querySelectorAll("[data-ask]")) {
+  button.addEventListener("click", () => {
+    $("panel").close();
+    write(button.dataset.ask);
+  });
+}
+
+const options = () => [...$("options").elements].filter((field) => field.name);
+
+async function openSettings() {
+  try {
+    const values = await (await call("/api/settings")).json();
+    for (const field of options()) {
+      const value = values[field.name];
+      if (field.type === "checkbox") field.checked = value;
+      else {
+        const known = field.tagName !== "SELECT" || [...field.options].some((option) => option.value === String(value));
+        if (!known) field.add(new Option(String(value), String(value)));
+        field.value = value;
+      }
+    }
+    $("settings-error").textContent = "";
+    $("settings").showModal();
+  } catch (error) {
+    tell(error instanceof TypeError ? "Perdi a conexão com o computador." : error.message);
+  }
+}
+
+function read(field) {
+  if (field.type === "checkbox") return field.checked;
+  return field.type === "range" || "number" in field.dataset ? Number(field.value) : field.value.trim();
+}
+
+$("open-settings").addEventListener("click", openSettings);
+$("options").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await call("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(options().map((field) => [field.name, read(field)]))),
+    });
+    $("settings").close();
+    tell("Pronto, já salvei. Volto em alguns segundos.");
+  } catch (error) {
+    $("settings-error").textContent = error instanceof TypeError ? "Perdi a conexão com o computador." : error.message;
+  }
 });
 
 $("yes").addEventListener("click", () => write("confirmo"));
@@ -268,7 +328,7 @@ async function enter() {
   await refresh();
   const trusted = await isTrusted();
   const isApple = ["iPhone", "iPad", "Macintosh"].includes(device());
-  const isSettled = localStorage.getItem("explained") || (trusted && !isApple);
+  const isSettled = location.hostname === "localhost" || localStorage.getItem("explained") || (trusted && !isApple);
   if ($("talk").hidden || isSettled) return;
   $("apple").hidden = !isApple;
   $("others").hidden = isApple;
@@ -282,9 +342,11 @@ $("trusted").addEventListener("click", () => {
 });
 
 const code = location.hash.slice(1);
-if (code) history.replaceState(null, "", "/");
+const wantsSettings = location.search === "?settings";
+if (code || wantsSettings) history.replaceState(null, "", "/");
 if (/^[A-Za-z0-9]{8}$/.test(code)) await pair(code);
 else await enter();
+if (wantsSettings && !$("talk").hidden) openSettings();
 setInterval(refresh, 5000);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) audio.close();

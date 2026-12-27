@@ -43,6 +43,7 @@ Comandos:
   unmute           faz o serviço voltar a ouvir
   toggle           alterna entre os dois; bom para um atalho de teclado
   connect          mostra na tela como conectar um celular ou outro computador
+  settings         abre as configurações no navegador
   devices          lista os aparelhos conectados
   disconnect       desconecta todos os aparelhos
   set OPÇÃO VALOR  muda uma opção, como em: set assistant.name Jarvis
@@ -67,6 +68,7 @@ pub enum Command {
     },
     Control(ControlCommand),
     Connect,
+    Settings,
     Devices,
     Disconnect,
     Set {
@@ -145,6 +147,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         "unmute" => Command::Control(ControlCommand::Unmute),
         "toggle" => Command::Control(ControlCommand::Toggle),
         "connect" => Command::Connect,
+        "settings" => Command::Settings,
         "devices" => Command::Devices,
         "disconnect" => Command::Disconnect,
         #[cfg(feature = "dev-text")]

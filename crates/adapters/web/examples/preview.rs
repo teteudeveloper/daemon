@@ -1,9 +1,52 @@
-use std::{error::Error, f32::consts::TAU, time::Duration};
+use std::{
+    error::Error,
+    f32::consts::TAU,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use daemon_domain::audio::AudioClip;
 use daemon_ipc::Status;
-use daemon_web::{Access, Invitation, Remote, RemoteEvent, RemoteInput, bind};
+use daemon_web::{Access, Invitation, Preferences, Remote, RemoteEvent, RemoteInput, Values, bind};
 use tokio::sync::{mpsc, watch};
+
+#[derive(Debug)]
+struct Sample(Mutex<Values>);
+
+fn sample() -> Values {
+    let text = r#"{
+        "assistant.name": "Daemon",
+        "assistant.address_user_as": "senhor Carlos",
+        "assistant.answer_after_seconds": 3.0,
+        "wake.name_required": false,
+        "tts.voices.pt-BR": "erinome",
+        "tts.pitch": 1.1,
+        "web.enabled": true,
+        "indicator.enabled": true,
+        "indicator.corner": "bottom-right"
+    }"#;
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+impl Preferences for Sample {
+    fn current(&self) -> Result<Values, String> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    fn change(&self, values: &Values) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(values.clone());
+        Ok(())
+    }
+
+    fn apply(&self) {}
+}
 
 const PORT: u16 = 18_443;
 
@@ -25,6 +68,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             requests,
             controls,
             status: watched,
+            preferences: Arc::new(Sample(Mutex::new(sample()))),
         },
         PORT,
     )?;

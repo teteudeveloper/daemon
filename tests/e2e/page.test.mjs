@@ -76,6 +76,31 @@ test("the microphone opens and closes without ending the answer", async () => {
   assert.ok(await page.evaluate(`document.getElementById("said").textContent.includes("Abri o Spotify")`));
 });
 
+test("the orb is drawn", async () => {
+  assert.equal(await page.evaluate(`document.getElementById("orb").classList.contains("plain")`), false);
+});
+
+test("a shortcut controls the computer", async () => {
+  await page.click("#controls");
+  await page.click(`[data-ask="pausa a música"]`);
+  await page.until(`document.getElementById("heard").textContent === "pausa a música"`);
+  assert.equal(await page.evaluate(`document.getElementById("panel").open`), false);
+});
+
+test("settings are shown and saved", async () => {
+  const name = `document.querySelector('[name="assistant.name"]')`;
+  await page.click("#open-settings");
+  await page.until(`document.getElementById("settings").open && ${name}.value === "Daemon"`);
+  await page.evaluate(`${name}.value = "Luna"`);
+  await page.evaluate(`document.querySelector('[name="wake.name_required"]').checked = true`);
+  await page.click("#options .primary");
+  await page.until(`!document.getElementById("settings").open`);
+  const saved = await page.evaluate(`fetch("/api/settings").then((r) => r.json())`);
+  assert.equal(saved["assistant.name"], "Luna");
+  assert.equal(saved["wake.name_required"], true);
+  assert.equal(saved["assistant.answer_after_seconds"], 3);
+});
+
 test("an unpaired device only sees the pairing page", async () => {
   const response = await page.evaluate(`fetch("/api/status", { credentials: "omit", headers: { "X-Daemon": "1" } }).then((r) => r.status)`);
   assert.equal(response, 401);

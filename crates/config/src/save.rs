@@ -27,34 +27,50 @@ pub fn save_assistant_name(path: &Path, name: &str) -> Result<Config, ConfigErro
 }
 
 pub fn save_setting(path: &Path, key: &str, text: &str) -> Result<Config, ConfigError> {
-    let unknown = || ConfigError::Syntax(format!("\"{key}\" não é uma opção; use seção.opção"));
-    let (section, option) = key.split_once('.').ok_or_else(unknown)?;
-    let mut document = open(path)?;
-    let mut item = value(text);
-    if !DEFAULT_CONFIG
-        .parse::<DocumentMut>()
-        .ok()
-        .and_then(|defaults| defaults.get(section)?.get(option).cloned())
-        .ok_or_else(unknown)?
-        .is_str()
-    {
-        item = format!("value = {text}")
-            .parse::<DocumentMut>()
-            .map_err(|_| {
-                ConfigError::Syntax(format!("\"{text}\" não é um valor válido para {key}"))
-            })?
-            .remove("value")
-            .ok_or_else(unknown)?;
-    }
-    let table = document
-        .entry(section)
-        .or_insert_with(|| Item::Table(Table::new()));
-    table[option] = item;
+    save_settings(path, &[(key.to_owned(), text.to_owned())])
+}
 
+pub fn save_settings(path: &Path, changes: &[(String, String)]) -> Result<Config, ConfigError> {
+    let mut document = open(path)?;
+    let defaults: DocumentMut = DEFAULT_CONFIG.parse().map_err(syntax)?;
+    for (key, text) in changes {
+        let unknown = || ConfigError::Syntax(format!("\"{key}\" não é uma opção; use seção.opção"));
+        let (tables, option) = key.rsplit_once('.').ok_or_else(unknown)?;
+        let mut default = defaults.as_item();
+        for part in key.split('.') {
+            default = default.get(part).ok_or_else(unknown)?;
+        }
+        let mut table = document.as_item_mut();
+        for part in tables.split('.') {
+            table = table
+                .as_table_like_mut()
+                .ok_or_else(unknown)?
+                .entry(part)
+                .or_insert_with(|| Item::Table(Table::new()));
+        }
+        table[option] = if default.is_str() {
+            value(text)
+        } else {
+            parse_value(key, text)?
+        };
+    }
     let text = document.to_string();
     let config = Config::parse(&text)?;
     write(path, &text)?;
     Ok(config)
+}
+
+fn parse_value(key: &str, text: &str) -> Result<Item, ConfigError> {
+    let invalid = || ConfigError::Syntax(format!("\"{text}\" não é um valor válido para {key}"));
+    format!("value = {text}")
+        .parse::<DocumentMut>()
+        .map_err(|_| invalid())?
+        .remove("value")
+        .ok_or_else(invalid)
+}
+
+fn syntax(error: toml_edit::TomlError) -> ConfigError {
+    ConfigError::Syntax(error.to_string())
 }
 
 pub fn save_pronunciation(
@@ -89,8 +105,7 @@ fn open(path: &Path) -> Result<DocumentMut, ConfigError> {
     } else {
         String::new()
     };
-    text.parse()
-        .map_err(|error: toml_edit::TomlError| ConfigError::Syntax(error.to_string()))
+    text.parse().map_err(syntax)
 }
 
 fn write(path: &Path, text: &str) -> Result<(), ConfigError> {

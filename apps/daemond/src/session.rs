@@ -90,6 +90,42 @@ async fn try_connect(paths: &XdgPaths) -> Result<()> {
     Ok(())
 }
 
+pub fn settings(paths: &XdgPaths) -> Result<()> {
+    let result = try_settings(paths);
+    if let Err(error) = &result {
+        tell(&format!(
+            "Não foi possível abrir as configurações: {error:#}"
+        ));
+    }
+    result
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn try_settings(paths: &XdgPaths) -> Result<()> {
+    let invitation = control::invitation(&paths.control_socket()).await?;
+    let page = invitation.local_settings();
+    println!("Abrindo {page}");
+    let opened = Command::new("xdg-open")
+        .arg(&page)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .context("xdg-open")?;
+    if !opened.success() {
+        bail!("abra {page} no navegador");
+    }
+    Ok(())
+}
+
+pub fn restart() {
+    let restarted = Command::new("systemctl")
+        .args(["--user", "--no-block", "restart", UNIT])
+        .spawn();
+    if let Err(error) = restarted {
+        warn!(%error, "could not restart to apply the settings");
+    }
+}
+
 fn systemctl(args: &[&str]) -> Result<bool> {
     let status = Command::new("systemctl")
         .arg("--user")

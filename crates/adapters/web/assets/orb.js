@@ -1,117 +1,153 @@
-const SHELLS = [
-  { size: 1.0, phase: 0.0, brightness: 1.0, haze: 0.42, shift: [0, 0, 0] },
-  { size: 0.93, phase: 0.5, brightness: 0.6, haze: 0.3, shift: [-0.035, 0.04, 0] },
-  { size: 0.85, phase: 2.6, brightness: 0.5, haze: 0.22, shift: [0.05, 0.045, 0] },
-];
-const GLOW = 1.5;
-
 const TINTS = {
-  idle: [0.8, 0.84, 0.9],
-  listening: [0.86, 0.93, 1.0],
-  thinking: [0.92, 0.9, 1.0],
-  speaking: [1.0, 1.0, 1.0],
-  confirming: [1.0, 0.78, 0.42],
-  muted: [0.6, 0.62, 0.67],
-  offline: [0.34, 0.35, 0.38],
+  idle: [[0.62, 0.7, 1.0], [0.95, 0.72, 0.95]],
+  listening: [[0.35, 0.72, 1.0], [0.5, 0.98, 0.92]],
+  thinking: [[0.55, 0.45, 1.0], [0.95, 0.55, 1.0]],
+  speaking: [[1.0, 0.45, 0.78], [0.62, 0.55, 1.0]],
+  confirming: [[1.0, 0.62, 0.2], [1.0, 0.86, 0.45]],
+  muted: [[0.42, 0.45, 0.52], [0.6, 0.62, 0.68]],
+  offline: [[0.2, 0.21, 0.24], [0.28, 0.28, 0.31]],
 };
 
-const SURFACE = `
-precision highp float;
-uniform float time, level, size, phase;
-
-const int FACES = 15;
-const float SOFTNESS = 13.0;
-
-float surface(vec3 p) {
-  float sum = 0.0;
-  for (int i = 0; i < FACES; i++) {
-    float k = float(i);
-    float y = 1.0 - (k + 0.5) * 2.0 / float(FACES);
-    float turn = k * 2.399963 + phase + sin(time * 0.21 + k * 1.3 + phase) * 0.3;
-    float r = sqrt(1.0 - y * y);
-    vec3 face = vec3(cos(turn) * r, y, sin(turn) * r);
-    float height = 0.97
-      + 0.03 * sin(time * 0.55 + k * 2.1 + phase)
-      + level * 0.15 * sin(time * (2.6 + mod(k, 3.0) * 0.8) + k * 1.7 + phase);
-    sum += pow(max(dot(p, face), 0.0) / height, SOFTNESS);
-  }
-  float radius = pow(sum + 0.02, -1.0 / SOFTNESS);
-  return mix(1.0, radius, 0.62 + level * 0.2) * size * (1.0 + level * 0.06);
-}
-`;
+const LIFE = { idle: 0.75, listening: 1, thinking: 1.1, speaking: 1.15, confirming: 1, muted: 0.3, offline: 0.12 };
 
 const VERTEX = `
-${SURFACE}
-attribute vec3 position;
-uniform mat3 rotation;
-uniform vec3 shift;
-uniform float aspect, glow;
-varying vec3 normal, point, direction;
-
-void main() {
-  vec3 p = position;
-  if (glow > 0.0) {
-    normal = p;
-    point = p * glow;
-  } else {
-    vec3 side = normalize(abs(p.y) < 0.9 ? cross(p, vec3(0, 1, 0)) : cross(p, vec3(1, 0, 0)));
-    vec3 up = cross(side, p);
-    vec3 a = normalize(p + side * 0.03), b = normalize(p + up * 0.03);
-    vec3 here = p * surface(p);
-    vec3 n = cross(a * surface(a) - here, b * surface(b) - here);
-    normal = rotation * n * sign(dot(n, p));
-    point = rotation * here + shift;
-  }
-  direction = p;
-  float depth = 4.6 - point.z;
-  gl_Position = vec4(point.xy * 3.0 * vec2(min(1.0, 1.0 / aspect), min(1.0, aspect)) / depth, 0.0, 1.0);
-}
+attribute vec2 corner;
+void main() { gl_Position = vec4(corner, 0.0, 1.0); }
 `;
 
 const FRAGMENT = `
-${SURFACE}
-uniform vec3 tint;
-uniform float brightness, haze, glow;
-varying vec3 normal, point, direction;
+precision highp float;
+uniform vec2 size;
+uniform float time, level, life, spin;
+uniform vec3 near, far;
 
-float cloud(vec3 p) {
-  return sin(p.x * 1.9 + time * 0.23) * sin(p.y * 2.3 - time * 0.19 + p.z) * sin(p.z * 1.7 + p.x + phase);
+const float EYE = 4.2;
+const float EDGE = 1.42;
+
+mat2 turn(float angle) {
+  float s = sin(angle), c = cos(angle);
+  return mat2(c, -s, s, c);
 }
 
-float fold(float distance) {
-  return distance > 0.0 ? exp(-distance * 22.0) * 0.55 : exp(distance * 150.0);
+float ripple(vec3 p) {
+  float slow = sin(p.x * 1.9 + time * 0.6) * sin(p.y * 2.2 - time * 0.5) * sin(p.z * 1.7 + time * 0.4);
+  float quick = sin(p.x * 3.6 - time * 2.6) * sin(p.y * 3.1 + time * 2.1) * sin(p.z * 3.8 + time * 2.4);
+  return slow * 0.045 + quick * level * 0.16;
+}
+
+float shape(vec3 p) {
+  return length(p) - 1.0 - level * 0.05 - ripple(p);
+}
+
+vec3 slope(vec3 p) {
+  vec2 e = vec2(0.012, -0.012);
+  return normalize(e.xyy * shape(p + e.xyy) + e.yyx * shape(p + e.yyx)
+    + e.yxy * shape(p + e.yxy) + e.xxx * shape(p + e.xxx));
+}
+
+float panel(vec3 d, vec3 at, vec2 extent, float blur) {
+  vec3 side = normalize(cross(at, vec3(0.0, 1.0, 0.01)));
+  vec3 up = cross(side, at);
+  float ahead = dot(d, at);
+  vec2 q = abs(vec2(dot(d, side), dot(d, up)) / max(ahead, 0.001)) - extent;
+  return step(0.0, ahead) * (1.0 - smoothstep(-blur, blur, max(q.x, q.y)));
+}
+
+vec3 studio(vec3 d) {
+  vec3 room = mix(vec3(0.012, 0.013, 0.02), vec3(0.05, 0.055, 0.08), smoothstep(-0.6, 1.0, d.y));
+  room += vec3(1.0, 0.98, 0.95) * panel(d, normalize(vec3(-0.75, 0.75, 0.55)), vec2(0.34, 0.2), 0.05) * 2.6;
+  room += vec3(0.8, 0.9, 1.0) * panel(d, normalize(vec3(0.95, 0.25, 0.3)), vec2(0.07, 0.62), 0.05) * 1.3;
+  room += near * panel(d, normalize(vec3(-0.9, -0.35, -0.35)), vec2(0.5, 0.4), 0.4) * 0.8 * life;
+  room += far * panel(d, normalize(vec3(0.5, -0.85, 0.1)), vec2(0.6, 0.3), 0.4) * 0.8 * life;
+  return room;
+}
+
+vec3 film(float facing, vec3 p) {
+  float thickness = 1.5 + 0.45 * sin(p.y * 2.4 + time * 0.25) + 0.3 * sin(p.x * 3.0 - p.z * 2.0 + time * 0.18);
+  return 0.5 + 0.5 * cos(6.2831 * (thickness * facing * vec3(1.0, 1.19, 1.42) + vec3(0.0, 0.33, 0.62)));
+}
+
+vec4 silk(vec3 p) {
+  p.xz *= turn(spin);
+  p.xy *= turn(spin * 0.6 + p.z * 0.9);
+  float bend = 0.28 * sin(p.x * 2.6 + time * 0.8) + 0.2 * sin(p.z * 3.4 - time * 0.6);
+  float first = abs(p.y + bend * (1.0 + level * 1.6));
+  float second = abs(p.y * 0.75 - p.x * 0.55 - bend * 0.8 + 0.12 * sin(p.z * 5.0 + time));
+  float inside = smoothstep(0.98, 0.35, length(p));
+  float a = exp(-first * first * 160.0), b = exp(-second * second * 210.0);
+  float core = exp(-dot(p, p) * 5.5) * (0.12 + level * 0.9);
+  vec3 light = near * a + far * b + mix(near, vec3(1.0), 0.45) * core;
+  return vec4(light, a + b + core) * inside;
 }
 
 void main() {
-  vec3 view = normalize(vec3(0.0, 0.0, 4.6) - point);
-  vec3 n = normalize(normal);
-  float facing = abs(dot(n, view));
-  if (glow > 0.0) {
-    float distance = glow * sqrt(max(1.0 - facing * facing, 0.0)) - 1.02;
-    float light = distance > 0.0 ? exp(-distance * 7.5) : exp(distance * 14.0);
-    light *= smoothstep(0.0, 0.6, facing) * (0.11 + level * 0.3);
-    gl_FragColor = vec4(tint * light * brightness * step(0.0, n.z), 1.0);
-    return;
+  vec2 view = (gl_FragCoord.xy * 2.0 - size) / min(size.x, size.y);
+  vec3 from = vec3(0.0, 0.0, EYE);
+  vec3 ray = normalize(vec3(view * EDGE, -EYE));
+
+  float distance = length(view * EDGE);
+  vec3 halo = mix(near, far, 0.5 + 0.5 * sin(time * 0.3 + atan(view.y, view.x + 0.0001)));
+  float around = max(distance - 1.0, 0.0);
+  vec3 color = halo * (exp(-around * 5.0) * 0.12 + exp(-around * 1.9) * 0.05) * life * (1.0 + level * 2.6);
+  color += halo * exp(-pow((view.y * EDGE + 1.32) * 9.0, 2.0) - pow(view.x * 1.6, 2.0)) * 0.16 * life * (1.0 + level);
+
+  vec2 border = min(gl_FragCoord.xy, size - gl_FragCoord.xy) / min(size.x, size.y);
+  color *= smoothstep(0.0, 0.16, border.y) * smoothstep(0.0, 0.1, border.x + 0.04);
+
+  float b = dot(from, ray), c = dot(from, from) - 1.7;
+  float inside = b * b - c;
+  float cover = 0.0;
+  if (inside > 0.0) {
+    float t = -b - sqrt(inside), end = -b + sqrt(inside);
+    float closest = 1.0;
+    vec3 p = from;
+    bool hit = false;
+    for (int i = 0; i < 40; i++) {
+      p = from + ray * t;
+      float gap = shape(p);
+      closest = min(closest, gap);
+      if (gap < 0.0015) { hit = true; break; }
+      t += gap * 0.8;
+      if (t > end) break;
+    }
+    cover = hit ? 1.0 : smoothstep(0.012, 0.0, closest);
+    if (cover > 0.0) {
+      vec3 n = slope(p);
+      float facing = clamp(dot(n, -ray), 0.0, 1.0);
+      float fresnel = 0.035 + 0.965 * pow(1.0 - facing, 4.2);
+      vec3 rainbow = film(facing, p);
+      vec3 mirror = studio(reflect(ray, n));
+      vec3 bent = refract(ray, n, 0.76);
+
+      vec3 glow = vec3(0.0);
+      float clear = 1.0;
+      for (int i = 0; i < 16; i++) {
+        vec3 q = p + bent * (0.06 + float(i) * 0.115);
+        if (dot(q, q) > 1.0 && i > 2) break;
+        vec4 here = silk(q);
+        glow += here.rgb * clear * 0.21;
+        clear *= 1.0 - min(here.a * 0.1, 0.4);
+      }
+      vec3 back = p + bent * 1.5 * facing;
+      vec3 through = studio(refract(bent, -normalize(back + 0.0001), 1.2) + bent * 0.4) * 0.3;
+
+      vec3 glass = through + glow * life * (0.75 + level * 1.5);
+      glass += mirror * (fresnel + 0.06) * mix(vec3(1.0), rainbow * 1.5, 0.55);
+      vec3 rim = mix(rainbow, mix(near, far, 0.5 + 0.5 * n.y), 0.5) + 0.12;
+      glass += rim * pow(1.0 - facing, 2.2) * 0.62 * (0.35 + life * 0.65);
+      glass += vec3(1.0) * pow(max(dot(reflect(ray, n), normalize(vec3(-0.6, 0.72, 0.62))), 0.0), 220.0) * 1.6;
+      color = mix(color, glass, cover);
+    }
   }
-  float side = 1.0 - facing;
-  float outline = smoothstep(0.86, 1.0, side);
-  float body = pow(side, 2.6);
-  vec3 d = normalize(direction);
-  float bend = 0.16 * cloud(d * 1.2);
-  float thread = fold(dot(d, vec3(0.62, 0.48, 0.62)) - 0.42 + bend)
-    + fold(dot(d, vec3(-0.35, 0.84, 0.41)) - 0.28 - bend)
-    + fold(dot(d, vec3(0.1, -0.62, 0.78)) - 0.6 + bend * 0.7) * 0.7;
-  vec3 lamp = normalize(vec3(-0.6, 0.6, 0.65));
-  float shine = pow(max(dot(reflect(-lamp, n), view), 0.0), 9.0);
-  float mist = max(cloud(point * 1.5), 0.0) * facing;
-  float light = outline * 0.8 + body * haze
-    + thread * (0.13 + level * 0.3)
-    + shine * 0.075
-    + mist * (0.045 + level * 0.16);
-  gl_FragColor = vec4(tint * light * brightness, 1.0);
+  color = color * (1.0 + color * 0.12) / (1.0 + color * 0.72);
+  color = pow(color, vec3(0.86));
+  float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  gl_FragColor = vec4(color + (grain - 0.5) / 255.0 + vec3(0.016, 0.016, 0.024), 1.0);
 }
 `;
 
+const NAMES = ["size", "time", "level", "life", "spin", "near", "far"];
+const SLOW_FRAME = 0.024;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 export class Orb {
@@ -121,23 +157,24 @@ export class Orb {
   #canvas;
   #gl;
   #at = {};
-  #count = 0;
   #loudness = 0;
+  #life = 0.3;
   #time = 20;
   #spin = 0;
   #last = 0;
-  #tint = [...TINTS.idle];
+  #frame = 0.016;
+  #scale = 1.5;
+  #tints = TINTS.idle.map((tint) => [...tint]);
 
   constructor(canvas) {
     this.#canvas = canvas;
     canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
     canvas.addEventListener("webglcontextrestored", () => this.#prepare());
-    this.#gl = canvas.getContext("webgl", { antialias: true, alpha: false, powerPreference: "low-power" });
-    if (!this.#gl) {
+    this.#gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "high-performance" });
+    if (!this.#gl || !this.#prepare()) {
       canvas.parentElement.classList.add("plain");
       return;
     }
-    this.#prepare();
     requestAnimationFrame((now) => this.#draw(now));
   }
 
@@ -152,37 +189,43 @@ export class Orb {
       gl.attachShader(program, shader);
     }
     gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
     gl.useProgram(program);
-    for (const name of ["time", "level", "size", "phase", "rotation", "aspect", "tint", "brightness", "haze", "shift", "glow"]) {
-      this.#at[name] = gl.getUniformLocation(program, name);
-    }
-    const { points, faces } = sphere(110, 72);
+    for (const name of NAMES) this.#at[name] = gl.getUniformLocation(program, name);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, faces, gl.STATIC_DRAW);
-    const position = gl.getAttribLocation(program, "position");
-    gl.enableVertexAttribArray(position);
-    gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0);
-    this.#count = faces.length;
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.clearColor(0.016, 0.016, 0.02, 1);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const corner = gl.getAttribLocation(program, "corner");
+    gl.enableVertexAttribArray(corner);
+    gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+    return true;
+  }
+
+  #adapt(elapsed) {
+    if (elapsed > 0.2) return;
+    this.#frame += (elapsed - this.#frame) * 0.05;
+    if (this.#frame > SLOW_FRAME && this.#scale > 0.7) {
+      this.#scale *= 0.85;
+      this.#frame = 0.016;
+    }
   }
 
   #draw(now) {
     requestAnimationFrame((next) => this.#draw(next));
-    const step = Math.min((now - this.#last) / 1000, 0.05);
+    const elapsed = (now - this.#last) / 1000;
     this.#last = now;
-    const pace = still.matches ? 0.15 : this.mood === "thinking" ? 2.4 : 1;
-    const level = Math.min(Math.max(this.level(), 0), 1);
-    this.#loudness += (level - this.#loudness) * Math.min(step * (level > this.#loudness ? 20 : 6), 1);
+    this.#adapt(elapsed);
+    const step = Math.min(elapsed, 0.05);
+    const pace = still.matches ? 0.12 : this.mood === "thinking" ? 2.6 : 1;
+    const level = still.matches ? 0 : Math.min(Math.max(this.level(), 0), 1);
+    this.#loudness += (level - this.#loudness) * Math.min(step * (level > this.#loudness ? 18 : 6), 1);
+    this.#life += (LIFE[this.mood] - this.#life) * Math.min(step * 3.5, 1);
     this.#time += step * pace;
-    this.#spin += step * pace * (0.16 + this.#loudness * 0.5);
-    this.#tint = this.#tint.map((value, i) => value + (TINTS[this.mood][i] - value) * Math.min(step * 4, 1));
+    this.#spin += step * pace * (0.22 + this.#loudness * 0.9);
+    this.#tints = this.#tints.map((tint, i) =>
+      tint.map((value, j) => value + (TINTS[this.mood][i][j] - value) * Math.min(step * 3.5, 1)));
 
     const { clientWidth, clientHeight } = this.#canvas;
-    const scale = Math.min(devicePixelRatio || 1, 2);
+    const scale = Math.min(devicePixelRatio || 1, this.#scale);
     const width = Math.round(clientWidth * scale), height = Math.round(clientHeight * scale);
     if (!width || !height) return;
     if (this.#canvas.width !== width || this.#canvas.height !== height) {
@@ -191,44 +234,13 @@ export class Orb {
     }
     const gl = this.#gl, at = this.#at;
     gl.viewport(0, 0, width, height);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(at.size, width, height);
     gl.uniform1f(at.time, this.#time);
     gl.uniform1f(at.level, this.#loudness);
-    gl.uniform1f(at.aspect, width / height);
-    gl.uniform3fv(at.tint, this.#tint);
-    gl.uniform1f(at.glow, GLOW);
-    gl.uniform1f(at.brightness, 1);
-    gl.drawElements(gl.TRIANGLES, this.#count, gl.UNSIGNED_SHORT, 0);
-    gl.uniform1f(at.glow, 0);
-    SHELLS.forEach((shell, i) => {
-      gl.uniform1f(at.size, shell.size);
-      gl.uniform1f(at.phase, shell.phase);
-      gl.uniform1f(at.brightness, shell.brightness);
-      gl.uniform1f(at.haze, shell.haze);
-      gl.uniform3fv(at.shift, shell.shift);
-      gl.uniformMatrix3fv(at.rotation, false, rotation(this.#spin * (i % 2 ? -0.7 : 1), 0.35 + Math.sin(this.#time * 0.2) * 0.2));
-      gl.drawElements(gl.TRIANGLES, this.#count, gl.UNSIGNED_SHORT, 0);
-    });
+    gl.uniform1f(at.life, this.#life);
+    gl.uniform1f(at.spin, this.#spin);
+    gl.uniform3fv(at.near, this.#tints[0]);
+    gl.uniform3fv(at.far, this.#tints[1]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-}
-
-function rotation(yaw, tilt) {
-  const [a, b, c, d] = [Math.cos(yaw), Math.sin(yaw), Math.cos(tilt), Math.sin(tilt)];
-  return new Float32Array([a, b * d, -b * c, 0, c, d, b, -a * d, a * c]);
-}
-
-function sphere(across, down) {
-  const points = [], faces = [];
-  for (let j = 0; j <= down; j++) {
-    const tilt = (j / down) * Math.PI;
-    for (let i = 0; i <= across; i++) {
-      const turn = (i / across) * Math.PI * 2;
-      points.push(Math.sin(tilt) * Math.cos(turn), Math.cos(tilt), Math.sin(tilt) * Math.sin(turn));
-      if (i < across && j < down) {
-        const corner = j * (across + 1) + i;
-        faces.push(corner, corner + across + 1, corner + 1, corner + 1, corner + across + 1, corner + across + 2);
-      }
-    }
-  }
-  return { points: new Float32Array(points), faces: new Uint16Array(faces) };
 }

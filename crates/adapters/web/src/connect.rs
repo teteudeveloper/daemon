@@ -19,6 +19,19 @@ impl Invitation {
         })
     }
 
+    pub fn local_settings(&self) -> String {
+        let port: u16 = self
+            .address
+            .rsplit_once(':')
+            .and_then(|(_, port)| port.parse().ok())
+            .unwrap_or_default();
+        format!(
+            "http://localhost:{}/?settings#{}",
+            port.saturating_add(1),
+            self.code
+        )
+    }
+
     pub fn spoken_code(&self) -> String {
         let (start, end) = self.code.split_at(self.code.len() / 2);
         format!("{start}-{end}")
@@ -56,6 +69,10 @@ mod tests {
             address: "https://192.168.0.11:8443".to_owned(),
             code: "ABCDEFGH".to_owned(),
         };
+        assert_eq!(
+            invitation.local_settings(),
+            "http://localhost:8444/?settings#ABCDEFGH"
+        );
         let page = invitation.page();
         assert!(page.contains("ABCD-EFGH") && page.contains("<svg"));
         assert!(!page.contains("{{") && !page.contains("<?xml"));

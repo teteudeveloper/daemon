@@ -12,7 +12,7 @@ use std::{
 
 pub use paths::{HomeNotFound, XdgPaths};
 pub use pronunciation::{load_pronunciations, parse_pronunciations, valid_pronunciation};
-pub use save::{save_assistant_name, save_pronunciation, save_setting};
+pub use save::{save_assistant_name, save_pronunciation, save_setting, save_settings};
 pub use schema::{Assistant, Config, Llm, Memory, Security, Stt, Tts, Wake};
 
 const DEFAULT_CONFIG: &str = include_str!("../../../config/daemon.toml");
@@ -107,7 +107,7 @@ mod tests {
     fn defaults_are_valid() {
         let config = Config::parse("").unwrap();
         assert_eq!(config.assistant.name, "Daemon");
-        assert_eq!(config.llm.model, "qwen3:4b-instruct");
+        assert_eq!(config.llm.model, "qwen3.5:4b");
     }
 
     #[test]

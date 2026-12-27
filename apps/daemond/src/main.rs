@@ -5,6 +5,7 @@ mod dev;
 mod engines;
 #[cfg(feature = "dev-text")]
 mod evaluation;
+mod preferences;
 mod session;
 
 use std::{
@@ -26,7 +27,8 @@ use daemon_domain::listening::InputMode;
 use daemon_ipc::{ControlCommand, Face, Status};
 use daemon_memory::SqliteMemory;
 use daemon_system::{AuditLog, DesktopNotifier};
-use daemon_web::{Access, Remote};
+use daemon_web::{Access, Preferences, Remote};
+use preferences::Settings;
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::{mpsc, watch},
@@ -72,6 +74,7 @@ fn dispatch() -> Result<()> {
         Command::Open => session::open()?,
         Command::Control(command) => send_control(command)?,
         Command::Connect => session::connect(&XdgPaths::from_env()?)?,
+        Command::Settings => session::settings(&XdgPaths::from_env()?)?,
         Command::Devices => {
             let devices = Access::new(XdgPaths::from_env()?.remote_dir()).devices();
             if devices.is_empty() {
@@ -188,6 +191,7 @@ fn open_to_devices(
     controls: mpsc::Sender<ControlRequest>,
     status: &watch::Sender<Status>,
     invite: &Invite,
+    preferences: Arc<dyn Preferences>,
 ) {
     let remote = Remote {
         access: access.clone(),
@@ -195,6 +199,7 @@ fn open_to_devices(
         requests,
         controls,
         status: status.subscribe(),
+        preferences,
     };
     let port = u16::try_from(config.remote.port).unwrap_or_default();
     match daemon_web::bind(remote, port) {
@@ -254,7 +259,18 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let (requests, remote) = mpsc::channel(1);
     if config.remote.enabled {
         let access = Access::new(paths.remote_dir());
-        open_to_devices(&config, access, requests, control_sender, &status, &invite);
+        let preferences = Arc::new(Settings {
+            file: config_file.clone(),
+        });
+        open_to_devices(
+            &config,
+            access,
+            requests,
+            control_sender,
+            &status,
+            &invite,
+            preferences,
+        );
     }
     let memory = Arc::new(SqliteMemory::new(paths.memory_file()));
     let mut assistant = Assistant::new(Parts {
