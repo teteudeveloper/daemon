@@ -47,13 +47,13 @@ impl Voice {
         self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub async fn say(&self, raw: &str) -> Result<()> {
+    pub async fn say(&self, raw: &str, language: &Language) -> Result<()> {
         let (sender, texts) = mpsc::channel(1);
-        self.normalizer.normalize(raw)?;
+        self.normalizer.normalize_in(raw, language)?;
         let send = async move {
             let _ = sender.send(raw.to_owned()).await;
         };
-        tokio::join!(send, self.say_all(texts, &Language::Portuguese))
+        tokio::join!(send, self.say_all(texts, language))
             .1
             .map(drop)
     }
@@ -206,7 +206,10 @@ mod tests {
         let (voice, log) = voice(false);
         let long = format!("{}fim.", "palavra ".repeat(20));
         voice
-            .say(&format!("Uma. {long} {long} {long} 6."))
+            .say(
+                &format!("Uma. {long} {long} {long} 6."),
+                &Language::Portuguese,
+            )
             .await
             .unwrap();
         let log = log.lock().unwrap();
@@ -241,11 +244,16 @@ mod tests {
     #[tokio::test]
     async fn failures_are_reported() {
         let (tts_fails, _) = voice(false);
-        let error = tts_fails.say("Isto falha.").await.unwrap_err();
+        let error = tts_fails
+            .say("Isto falha.", &Language::Portuguese)
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("gerar a fala"), "{error}");
 
         let (output_fails, _) = voice(true);
-        let error = output_fails.say("Um. Dois. Três. Quatro. Cinco.").await;
+        let error = output_fails
+            .say("Um. Dois. Três. Quatro. Cinco.", &Language::Portuguese)
+            .await;
         assert!(error.unwrap_err().to_string().contains("tocar a fala"));
     }
 }

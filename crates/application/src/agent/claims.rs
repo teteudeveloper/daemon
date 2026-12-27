@@ -153,6 +153,31 @@ pub fn admits_failure(sentence: &str) -> bool {
     sentence.trim_end().ends_with('?') || FAILURE.is_match(&fold(sentence))
 }
 
+pub fn pretends_abroad(sentence: &str) -> bool {
+    static CLAIM: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?x)^(?:done|all\ set|sure|listo|hecho|fatto)\b
+            | \bi\ (?:have\ |ve\ |just\ |ll\ |will\ |am\ |m\ )*(?:open|clos|delet|mov|renam|paus|play|turn|set|lock|install|creat|sent|mut|increas|lower|rais|r[au]n)\w*
+            | ^(?:opening|closing|deleting|moving|pausing|playing|turning|setting|locking|installing|creating|running)\b
+            | \b(?:is|are)\ now\ (?:open|closed|playing|paused|muted|set)
+            | \b(?:he|ya|estoy)\ \w+(?:ado|ido|ando|iendo|to)\b
+            | ^(?:abri|cerre|borre|movi|puse|subi|baje|abriendo|cerrando)\b
+            | \b(?:ho|sto)\ \w+(?:ato|uto|ito|so|to|ando|endo)\b",
+        )
+    });
+    let text = fold(sentence);
+    !admits_failure_abroad(sentence) && CLAIM.is_match(&text)
+}
+
+pub fn admits_failure_abroad(sentence: &str) -> bool {
+    static FAILURE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:not|no|non|nothing|nada|niente|t|cannot|unable|fail\w*|fall\w*|error\w*|sorry|siento|unfortunately|purtroppo)\b",
+        )
+    });
+    sentence.trim_end().ends_with('?') || FAILURE.is_match(&fold(sentence))
+}
+
 pub fn is_order(request: &str) -> bool {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -171,6 +196,30 @@ pub fn is_order(request: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claims_are_noticed_in_other_languages() {
+        for sentence in [
+            "I've opened Firefox for you.",
+            "Opening Firefox.",
+            "Done!",
+            "He abierto Firefox.",
+            "Ho aperto Firefox.",
+            "Sto aprendo Firefox.",
+        ] {
+            assert!(pretends_abroad(sentence), "{sentence}");
+        }
+        for sentence in [
+            "I couldn't open Firefox.",
+            "Which program do you mean?",
+            "No he abierto nada.",
+            "Firefox is a browser.",
+        ] {
+            assert!(!pretends_abroad(sentence), "{sentence}");
+        }
+        assert!(admits_failure_abroad("I couldn't find that file."));
+        assert!(!admits_failure_abroad("I found the file."));
+    }
 
     #[test]
     fn promises_need_a_tool() {

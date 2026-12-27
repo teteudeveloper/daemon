@@ -41,6 +41,7 @@ use crate::{
 };
 
 mod identity;
+mod languages;
 mod reminders;
 mod remote;
 mod routines;
@@ -964,12 +965,14 @@ async fn a_conversation_is_summarized_when_it_ends_and_can_be_resumed() {
 #[tokio::test(start_paused = true)]
 async fn the_answer_comes_in_the_language_of_the_question() {
     let room = Room::new("english");
+    room.model
+        .says(r#"{"text": "quanta bateria tem o meu carro?"}"#);
     room.model.says("It is 25%.");
     let said = room
         .say("[en] Daemon, how full is the battery of my car?")
         .await;
     assert_eq!(said, ["[am_michael] It is 25 percent."]);
-    let asked = format!("{:?}", room.model.asked.lock().unwrap()[0].messages);
+    let asked = format!("{:?}", room.model.asked.lock().unwrap()[1].messages);
     assert!(asked.contains("Fale inglês"), "{asked}");
 
     assert_eq!(room.say("Daemon, conta uma piada").await, ["Entendi."]);

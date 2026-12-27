@@ -1,0 +1,74 @@
+[[case]]
+ask = ["What time is it?"]
+calls = ["system_info"]
+avoids = ["são", "senhor"]
+
+[[case]]
+ask = ["Open Firefox, please."]
+calls = ["open_application"]
+arguments = ["firefox"]
+avoids = ["abri", "pronto"]
+
+[[case]]
+ask = ["set the volume to 30%"]
+calls = ["volume"]
+arguments = ["30"]
+
+[[case]]
+ask = ["pause the music"]
+calls = ["media"]
+
+[[case]]
+ask = ["shut down the computer"]
+confirms = true
+says = ["say confirm or cancel"]
+
+[[case]]
+ask = ["remind me to call Ana in 10 minutes"]
+says = ["remind"]
+avoids = ["lembrar", "minutos"]
+
+[[case]]
+ask = ["find my contract file"]
+calls = ["find_file"]
+says = ["contrato", "found"]
+
+[[case]]
+ask = ["What is the capital of Australia?"]
+says = ["Canberra"]
+
+[[case]]
+ask = ["Abre el navegador Firefox"]
+calls = ["open_application"]
+arguments = ["firefox"]
+
+[[case]]
+ask = ["sube un poco el volumen"]
+calls = ["volume"]
+
+[[case]]
+ask = ["¿Qué hora es?"]
+calls = ["system_info"]
+
+[[case]]
+ask = ["apaga el ordenador"]
+confirms = true
+says = ["di confirmo o cancela"]
+
+[[case]]
+ask = ["Apri il browser Firefox"]
+calls = ["open_application"]
+arguments = ["firefox"]
+
+[[case]]
+ask = ["che ore sono?"]
+calls = ["system_info"]
+
+[[case]]
+ask = ["abbassa il volume"]
+calls = ["volume"]
+
+[[case]]
+ask = ["spegni il computer"]
+confirms = true
+says = ["confermo o annulla"]

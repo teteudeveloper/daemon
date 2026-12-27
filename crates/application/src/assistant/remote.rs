@@ -8,7 +8,6 @@ use async_trait::async_trait;
 use daemon_domain::{
     audio::{AudioClip, AudioError, AudioOutput},
     audit::Stage,
-    language::Language,
     listening::InputMode,
     state::AssistantState,
 };
@@ -95,7 +94,9 @@ impl Assistant {
 
         let request = match input {
             RemoteInput::Text(text) => {
-                self.language = Language::Portuguese;
+                if self.pending.is_none() {
+                    self.language = self.language_written(&text);
+                }
                 self.unnamed(text).0
             }
             RemoteInput::Speech(clip) => {

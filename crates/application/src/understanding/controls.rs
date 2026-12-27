@@ -64,7 +64,7 @@ pub fn recognize(request: &str) -> Option<Control> {
     }
     static STOP: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"^(?:(?:ja |ok |ta bom |esta bom |ta |esta |por favor |pode )*(?:para|pare|parar|chega|basta|silencio|quieto|stop|deixa|deixa pra la|deixa para la|ta bom|esta bom|fica quieto|fique quieto|cala a boca|cale a boca)(?: de (?:falar|ler)| com isso| ai| agora| por favor| ja)*)$",
+            r"^(?:(?:ja |ok |ta bom |esta bom |ta |esta |por favor |pode )*(?:para|pare|parar|chega|basta|silencio|quieto|stop|stop it|be quiet|enough|callate|basta ya|fermati|zitto|deixa|deixa pra la|deixa para la|ta bom|esta bom|fica quieto|fique quieto|cala a boca|cale a boca)(?: de (?:falar|ler)| com isso| ai| agora| por favor| ja)*)$",
         )
     });
     if STOP.is_match(&fold(request)) {

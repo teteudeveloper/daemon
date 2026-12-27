@@ -1,11 +1,12 @@
 use anyhow::Result;
-use daemon_domain::{model::ToolCall, state::AssistantState, tool_names};
+use daemon_domain::{language::Language, model::ToolCall, state::AssistantState, tool_names};
 use serde_json::{Value, json};
 
 use crate::{
     agent::Turn,
     agent::prompt,
     tools::{self, ForgetEverythingTool, PronounceTool, RenameTool},
+    translation::{Phrase, known, translate},
     understanding::{
         commands,
         controls::{self, Control},
@@ -19,31 +20,42 @@ impl Assistant {
     pub(super) async fn on_request(&mut self, request: &str) {
         self.enter(AssistantState::Thinking);
         if request.is_empty() {
-            self.respond("Oi, pode falar.").await;
+            self.respond_phrase(Phrase::Greeting, "Oi, pode falar.")
+                .await;
             return;
         }
         if self.history.ends_at().is_some_and(|end| now() >= end) {
             self.end_conversation();
         }
-        if let Some(asked) = reminders::recognize(request) {
+        let foreign = self.is_foreign();
+        let understood = if let Some(known) = known(request).filter(|_| foreign) {
+            Some(known.into())
+        } else if foreign && controls::recognize(request) != Some(Control::Stop) {
+            translate(&self.agent, request, &Language::Portuguese).await
+        } else {
+            None
+        };
+        let understood = understood.as_deref().unwrap_or(request);
+        if let Some(asked) = reminders::recognize(understood) {
             self.on_reminder_request(asked).await;
             return;
         }
-        if let Some((name, steps)) = self.routine(request) {
+        if let Some((name, steps)) = self.routine(understood) {
             self.run_routine(request, &name, &steps).await;
             return;
         }
-        match controls::recognize(request) {
+        match controls::recognize(understood) {
             Some(Control::Rename { name }) => {
                 self.direct(request, RenameTool::NAME, RenameTool::arguments(&name))
                     .await;
             }
             Some(Control::StopListening) => {
-                self.say("Certo, microfone desligado.").await;
+                self.say_phrase(Phrase::MicrophoneOff, "Certo, microfone desligado.")
+                    .await;
                 self.capture.mute();
             }
             Some(Control::Quit) => {
-                self.say("Até logo.").await;
+                self.say_phrase(Phrase::Goodbye, "Até logo.").await;
                 self.quitting = true;
             }
             Some(Control::Introduce) => {
@@ -71,23 +83,26 @@ impl Assistant {
                 let args = PronounceTool::arguments(&term, &spoken);
                 self.direct(request, PronounceTool::NAME, args).await;
             }
-            None => match commands::recognize(request) {
+            None => match commands::recognize(understood) {
                 Some(command) => {
                     let (tool, args) = tools::request(command);
                     self.direct(request, tool, args).await;
                 }
                 None if self.agent.offers(tool_names::WEATHER)
-                    && let Some(city) = research::forecast_city(request) =>
+                    && let Some(city) = research::forecast_city(understood) =>
                 {
                     self.look_up(request, tool_names::WEATHER, json!({ "city": city }))
                         .await;
                 }
-                None => match research::query(request, &self.config.web.private_terms) {
+                None => match research::query(understood, &self.config.web.private_terms) {
                     Some(query) if self.agent.offers(tool_names::WEB_SEARCH) => {
                         self.look_up(request, tool_names::WEB_SEARCH, json!({ "query": query }))
                             .await;
                     }
-                    _ => self.converse(Turn::new(request)).await,
+                    _ => {
+                        let turn = Turn::new(request).understood_as(understood, foreign);
+                        self.converse(turn).await;
+                    }
                 },
             },
         }

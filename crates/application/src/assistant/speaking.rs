@@ -1,12 +1,15 @@
 use std::time::Duration;
 
 use daemon_domain::{
+    language::Language,
     listening::InputMode,
     speech::{SttHint, SttPass},
     state::AssistantState,
     wake::WakeMatcher,
 };
 use tracing::{error, info};
+
+use crate::translation::{Phrase, translate};
 
 use super::{
     Assistant, Heard, Said,
@@ -37,7 +40,34 @@ impl Assistant {
         });
     }
 
+    pub(super) fn is_foreign(&self) -> bool {
+        self.language != Language::Portuguese && self.voice.speaks(&self.language)
+    }
+
     pub(super) async fn say(&mut self, text: &str) -> Said {
+        if self.is_foreign()
+            && let Some(translated) = translate(&self.agent, text, &self.language).await
+        {
+            return self.say_in(&translated, &self.language.clone()).await;
+        }
+        self.say_in(text, &Language::Portuguese).await
+    }
+
+    pub(super) async fn say_phrase(&mut self, phrase: Phrase, text: &str) -> Said {
+        let language = self.language.clone();
+        match phrase.in_language(&language) {
+            Some(known) if self.is_foreign() => self.say_in(known, &language).await,
+            _ => self.say_in(text, &Language::Portuguese).await,
+        }
+    }
+
+    pub(super) async fn respond_phrase(&mut self, phrase: Phrase, text: &str) {
+        if self.say_phrase(phrase, text).await != Said::Interrupted {
+            self.follow_up();
+        }
+    }
+
+    pub(super) async fn say_in(&mut self, text: &str, language: &Language) -> Said {
         let previous = self.state;
         self.enter(AssistantState::Speaking);
         self.capture.set_mode(InputMode::Overhearing);
@@ -55,7 +85,7 @@ impl Assistant {
             looks,
         };
         let outcome = tokio::select! {
-            result = self.voice.say(text) => Ok(result),
+            result = self.voice.say(text, language) => Ok(result),
             interruption = ears.interruption() => Err(interruption),
         };
         let said = match outcome {

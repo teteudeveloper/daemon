@@ -1,5 +1,4 @@
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
@@ -115,7 +114,14 @@ pub fn written(
             normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
             tts,
             output: Arc::new(Nothing),
-            voices: HashMap::from([(Language::Portuguese, VoiceId(String::new()))]),
+            voices: [
+                Language::Portuguese,
+                Language::English,
+                Language::Spanish,
+                Language::Italian,
+            ]
+            .map(|language| (language, VoiceId(String::new())))
+            .into(),
             said: Mutex::default(),
             yielding: watch::Sender::default(),
         },
@@ -211,7 +217,7 @@ pub async fn test_voice(config: &Config, voice: Option<&str>, out: Option<&Path>
                 )
                 .await?;
             }
-            None => voice.say(phrase).await?,
+            None => voice.say(phrase, &Language::Portuguese).await?,
         }
     }
     Ok(())

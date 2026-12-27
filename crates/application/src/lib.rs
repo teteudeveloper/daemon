@@ -2,6 +2,7 @@ pub mod agent;
 pub mod assistant;
 pub mod channels;
 mod tools;
+mod translation;
 pub mod understanding;
 pub mod voice;
 

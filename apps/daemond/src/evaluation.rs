@@ -335,9 +335,15 @@ mod tests {
     }
 
     #[test]
-    fn the_suite_is_valid() {
-        let suite: Suite = toml::from_str(include_str!("../../../evals/requests.toml")).unwrap();
-        assert!(suite.case.iter().all(|case| !case.ask.is_empty()));
+    fn the_suites_are_valid() {
+        for text in [
+            include_str!("../../../evals/requests.toml"),
+            include_str!("../../../evals/basics.toml"),
+            include_str!("../../../evals/languages.toml"),
+        ] {
+            let suite: Suite = toml::from_str(text).unwrap();
+            assert!(suite.case.iter().all(|case| !case.ask.is_empty()));
+        }
     }
 
     #[test]

@@ -52,6 +52,7 @@ pub struct Turn {
     notice: bool,
     notified: bool,
     exposed: bool,
+    foreign: bool,
 }
 
 const ONLINE: &[&str] = &["web_search", "weather"];
@@ -69,7 +70,14 @@ impl Turn {
             notice: false,
             notified: false,
             exposed: false,
+            foreign: false,
         }
+    }
+
+    pub fn understood_as(mut self, request: &str, foreign: bool) -> Self {
+        self.ordered = claims::is_order(request);
+        self.foreign = foreign;
+        self
     }
 
     pub fn request(&self) -> &str {
@@ -179,7 +187,7 @@ impl Agent {
         }
     }
 
-    async fn structured(
+    pub(crate) async fn structured(
         &self,
         instructions: &str,
         text: String,
@@ -322,12 +330,19 @@ impl Agent {
                 }
             };
             for sentence in complete {
-                unfounded |= claims::is_unfounded(&sentence, &turn.performed, turn.ordered);
+                unfounded |= claims::is_unfounded(&sentence, &turn.performed, turn.ordered)
+                    || (turn.foreign
+                        && turn.ordered
+                        && turn.performed.is_empty()
+                        && claims::pretends_abroad(&sentence));
                 if unfounded {
                     break;
                 }
                 said.push(sentence.clone());
-                if hides_failure && claims::admits_failure(&sentence) {
+                if hides_failure
+                    && (claims::admits_failure(&sentence)
+                        || (turn.foreign && claims::admits_failure_abroad(&sentence)))
+                {
                     hides_failure = false;
                     for sentence in &said {
                         let _ = speak.send(sentence.clone()).await;

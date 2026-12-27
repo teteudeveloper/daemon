@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use daemon_config::Config;
 use daemon_domain::{
     audio::AudioClip,
-    language::Language,
+    language::{Language, language_of},
     listening::{SpeechEvent, UtteranceId},
     speech::{SttError, SttHint, SttPass},
     state::AssistantState,
@@ -155,7 +155,11 @@ impl Assistant {
     pub(super) fn hint(&self, pass: SttPass) -> SttHint {
         SttHint {
             pass,
-            default_language: Language::from_tag(&self.config.assistant.default_language),
+            default_language: if self.pending.is_some() {
+                self.language.clone()
+            } else {
+                Language::from_tag(&self.config.assistant.default_language)
+            },
             assistant_name: Some(self.config.assistant.name.clone()),
             vocabulary: Arc::clone(&self.vocabulary),
         }
@@ -283,7 +287,10 @@ impl Assistant {
         info!(waited = ?(now() - started), "request transcribed");
         let text = match transcript {
             Ok(transcript) => {
-                self.language = if self.voice.speaks(&transcript.language) {
+                let is_portuguese = language_of(&transcript.text) == Some(Language::Portuguese);
+                self.language = if self.pending.is_some() {
+                    self.language.clone()
+                } else if self.voice.speaks(&transcript.language) && !is_portuguese {
                     transcript.language
                 } else {
                     Language::Portuguese
@@ -297,6 +304,13 @@ impl Assistant {
             }
         };
         self.unnamed(text)
+    }
+
+    pub(super) fn language_written(&self, text: &str) -> Language {
+        let usual = Language::from_tag(&self.config.assistant.default_language);
+        language_of(text)
+            .unwrap_or(usual)
+            .spoken_by(|language| self.voice.speaks(language))
     }
 
     pub(super) fn unnamed(&self, text: String) -> (String, bool) {

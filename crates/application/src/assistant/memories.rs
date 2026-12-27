@@ -16,7 +16,7 @@ const MAX_LETTERS: usize = 1_200;
 const MAX_TOLD: usize = 8;
 const ENOUGH: f64 = 0.6;
 const OUTDATED: Duration = Duration::from_secs(15);
-const SAVING: Duration = Duration::from_secs(10);
+const SAVING: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 pub(super) struct Resumed {

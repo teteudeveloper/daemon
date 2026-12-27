@@ -3,8 +3,11 @@ use std::time::{Duration, Instant};
 use daemon_domain::{
     approval::{AwaitingAction, PendingAction, Reply, Resolution},
     audit::{AuditEntry, Stage},
+    language::Language,
     state::AssistantState,
 };
+
+use crate::translation::{Phrase, is_confirmed_in, translate};
 
 use super::{Assistant, Request, Said, note, now};
 
@@ -14,7 +17,11 @@ impl Assistant {
     pub(super) async fn ask(&mut self, pending: PendingAction, request: Request) {
         let called = self.config.assistant.vocative();
         let question = format!("{} Confirma{called}?", pending.description());
-        match self.say(&question).await {
+        let said = match self.question_abroad(pending.description()).await {
+            Some(question) => self.say_in(&question, &self.language.clone()).await,
+            None => self.say_in(&question, &Language::Portuguese).await,
+        };
+        match said {
             Said::Heard => {}
             Said::Failed => {
                 self.enter(AssistantState::Idle);
@@ -34,12 +41,21 @@ impl Assistant {
         self.await_reply(pending.question_finished(now(), self.window()));
     }
 
+    async fn question_abroad(&self, description: &str) -> Option<String> {
+        if !self.is_foreign() {
+            return None;
+        }
+        let ending = Phrase::Confirm.in_language(&self.language)?;
+        let description = translate(&self.agent, description, &self.language).await?;
+        Some(format!("{description} {ending}"))
+    }
+
     pub(super) async fn ask_again(&mut self, awaiting: AwaitingAction) {
         self.asked_again = true;
         let called = self.config.assistant.vocative();
         let word = &self.config.security.confirmation_words[0];
         let text = format!("Não entendi{called}. Diga {word} ou cancela.");
-        match self.say(&text).await {
+        match self.say_phrase(Phrase::AskAgain, &text).await {
             Said::Heard => self.await_reply(awaiting.question_repeated(now(), self.window())),
             Said::Failed => {
                 self.turn = None;
@@ -87,7 +103,12 @@ impl Assistant {
             return;
         };
         let called = self.config.assistant.vocative();
-        let reply = self.rules.read(spoken);
+        let reply = match self.rules.read(spoken) {
+            Reply::Unrecognized if self.is_foreign() && is_confirmed_in(spoken, &self.language) => {
+                Reply::Confirm
+            }
+            reply => reply,
+        };
         if heard_at >= awaiting.expires_at() {
             self.record_answer(&awaiting, Stage::Expired);
             self.forsake(&awaiting, "the user did not confirm it in time");
@@ -113,11 +134,15 @@ impl Assistant {
                 }
             }
             Resolution::Cancelled => {
-                self.respond(&format!("Cancelado{called}.")).await;
+                self.respond_phrase(Phrase::Cancelled, &format!("Cancelado{called}."))
+                    .await;
             }
             Resolution::Expired => {
-                self.respond(&format!("O prazo acabou{called}. Cancelei."))
-                    .await;
+                self.respond_phrase(
+                    Phrase::Expired,
+                    &format!("O prazo acabou{called}. Cancelei."),
+                )
+                .await;
             }
             Resolution::StillWaiting(awaiting) if spoken.is_empty() || self.asked_again => {
                 self.pending = Some(awaiting);

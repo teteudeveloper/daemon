@@ -311,6 +311,7 @@ impl Assistant {
 
     #[cfg(feature = "dev-text")]
     pub async fn answer_written(&mut self, request: &str) -> bool {
+        self.language = self.language_written(request);
         self.on_request(request).await;
         let pending = self.pending.take();
         if let Some(awaiting) = &pending {
