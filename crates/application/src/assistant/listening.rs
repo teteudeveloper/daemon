@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use daemon_config::Config;
 use daemon_domain::{
     audio::AudioClip,
-    language::{Language, language_of},
+    language::{Language, language_heard, language_of},
     listening::{SpeechEvent, UtteranceId},
     speech::{SttError, SttHint, SttPass},
     state::AssistantState,
@@ -290,13 +290,11 @@ impl Assistant {
         info!(waited = ?(now() - started), "request transcribed");
         let text = match transcript {
             Ok(transcript) => {
-                let is_portuguese = language_of(&transcript.text) == Some(Language::Portuguese);
+                let heard = language_heard(&transcript.text, transcript.language);
                 self.language = if self.pending.is_some() {
                     self.language.clone()
-                } else if self.voice.speaks(&transcript.language) && !is_portuguese {
-                    transcript.language
                 } else {
-                    Language::Portuguese
+                    heard.spoken_by(|language| self.voice.speaks(language))
                 };
                 transcript.text
             }

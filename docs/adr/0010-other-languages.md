@@ -11,7 +11,7 @@ The rules that understand requests, and the answers of the tools, are written in
 - Requests in English, Spanish and Italian are translated to Portuguese by the local model and go through the same rules. Very common ones have fixed translations.
 - Answers are translated before being spoken. A translation that loses a quoted name, a path or a number is dropped, and the answer is given in Portuguese.
 - The model never decides a confirmation. Each language has one fixed word: "confirm", "confirmo" or "confermo". The words in the settings keep working.
-- The language comes from the speech. Written requests and doubtful cases are decided by common words.
+- The language comes from the speech, even in sentences of one second. The small model settles the clear cases, and the main one decides the others. Common words correct a strong accent and tell the language of written requests.
 
 ## Consequences
 

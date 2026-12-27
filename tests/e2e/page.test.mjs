@@ -17,12 +17,13 @@ let page;
 
 const visible = (id) => `!document.getElementById(${JSON.stringify(id)}).hidden`;
 
-async function write(text) {
+async function ask(text) {
   await page.evaluate(`(() => {
-    const field = document.getElementById("text");
-    field.value = ${JSON.stringify(text)};
-    field.dispatchEvent(new Event("input"));
-    document.getElementById("write").requestSubmit();
+    const button = document.querySelector("[data-ask]");
+    const usual = button.dataset.ask;
+    button.dataset.ask = ${JSON.stringify(text)};
+    button.click();
+    button.dataset.ask = usual;
   })()`);
 }
 
@@ -50,14 +51,14 @@ test("the code in the address pairs the device", async () => {
   assert.equal(await page.evaluate("location.hash"), "");
 });
 
-test("a written request is answered", async () => {
-  await write("abre o Spotify");
+test("a request is answered", async () => {
+  await ask("abre o Spotify");
   await page.until(`document.getElementById("heard").textContent === "abre o Spotify"`);
   await page.until(`document.getElementById("said").textContent.includes("Abri o Spotify")`);
 });
 
 test("a risky request offers to confirm or cancel", async () => {
-  await write("desliga o computador");
+  await ask("desliga o computador");
   await page.until(visible("confirm"), 15);
   await page.click("#no");
   await page.until(`!(${visible("confirm")})`);
@@ -65,7 +66,7 @@ test("a risky request offers to confirm or cancel", async () => {
 });
 
 test("the microphone opens and closes without ending the answer", async () => {
-  await write("abre o Spotify");
+  await ask("abre o Spotify");
   await page.until(`document.getElementById("said").textContent.includes("Abri o Spotify")`);
   const state = `document.getElementById("microphone").getAttribute("aria-pressed")`;
   const initial = await page.evaluate(state);
@@ -99,6 +100,24 @@ test("settings are shown and saved", async () => {
   assert.equal(saved["assistant.name"], "Luna");
   assert.equal(saved["wake.name_required"], true);
   assert.equal(saved["assistant.answer_after_seconds"], 3);
+});
+
+test("requests are only spoken", async () => {
+  assert.equal(await page.evaluate(`document.querySelectorAll("#talk input, #talk textarea").length`), 0);
+});
+
+test("the pairing page is centered", async () => {
+  const offset = await page.evaluate(`(() => {
+    const [talk, pairing] = ["talk", "pairing"].map((id) => document.getElementById(id));
+    talk.hidden = true;
+    pairing.hidden = false;
+    const top = pairing.firstElementChild.getBoundingClientRect().top;
+    const bottom = innerHeight - document.getElementById("pair").getBoundingClientRect().bottom;
+    pairing.hidden = true;
+    talk.hidden = false;
+    return Math.abs(top - bottom);
+  })()`);
+  assert.ok(offset <= 4, `off by ${offset}px`);
 });
 
 test("an unpaired device only sees the pairing page", async () => {

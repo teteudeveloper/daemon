@@ -65,9 +65,9 @@ const PORTUGUESE: &[&str] = &[
 ];
 const ENGLISH: &[&str] = &[
     "the", "what", "whats", "is", "are", "open", "close", "my", "you", "your", "please", "how",
-    "turn", "set", "remind", "remember", "it", "play", "stop", "tell", "where", "who", "when",
-    "why", "can", "and", "of", "to", "time", "find", "shut", "search", "show", "this", "that", "i",
-    "hello", "thanks", "pause", "mute", "raise", "lower", "lock",
+    "turn", "set", "remind", "remember", "it", "tell", "where", "who", "when", "why", "can", "and",
+    "of", "to", "find", "shut", "search", "this", "that", "i", "hello", "thanks", "raise", "lower",
+    "lock",
 ];
 const SPANISH: &[&str] = &[
     "el",
@@ -187,7 +187,22 @@ pub fn language_of(text: &str) -> Option<Language> {
     (portuguese > 0).then_some(Language::Portuguese)
 }
 
-pub fn is_short(speech: Duration) -> bool {
+pub fn language_heard(text: &str, detected: Language) -> Language {
+    let written = language_of(text);
+    if detected == Language::Portuguese {
+        return written
+            .filter(|language| *language == Language::English)
+            .unwrap_or(detected);
+    }
+    let is_name = written.is_none() && fold(text).split(' ').count() < 2;
+    if is_name || written == Some(Language::Portuguese) {
+        Language::Portuguese
+    } else {
+        detected
+    }
+}
+
+fn is_short(speech: Duration) -> bool {
     const MIN_SPEECH: Duration = Duration::from_secs(2);
     speech < MIN_SPEECH
 }
@@ -198,9 +213,15 @@ pub fn choose_language(
     speech: Duration,
     default: &Language,
 ) -> Language {
-    const MIN_CONFIDENCE: f32 = 0.7;
+    const ENOUGH: f32 = 0.7;
+    const ENOUGH_WHEN_SHORT: f32 = 0.85;
 
-    if confidence >= MIN_CONFIDENCE && !is_short(speech) {
+    let enough = if is_short(speech) {
+        ENOUGH_WHEN_SHORT
+    } else {
+        ENOUGH
+    };
+    if confidence >= enough {
         detected
     } else {
         default.clone()
@@ -237,6 +258,29 @@ mod tests {
     }
 
     #[test]
+    fn names_and_accents_do_not_change_the_language() {
+        let heard = language_heard;
+        assert_eq!(heard("YouTube.", Language::English), Language::Portuguese);
+        assert_eq!(
+            heard("abre o Spotify", Language::Italian),
+            Language::Portuguese
+        );
+        assert_eq!(
+            heard("How are you?", Language::Portuguese),
+            Language::English
+        );
+        assert_eq!(heard("Che ore sono?", Language::Italian), Language::Italian);
+        assert_eq!(heard("Hello!", Language::English), Language::English);
+        for text in ["pause a música", "time do Flamengo", "show", "stop"] {
+            assert_eq!(
+                heard(text, Language::Portuguese),
+                Language::Portuguese,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn unreliable_detections_fall_back_to_the_default() {
         let choose = |confidence, seconds| {
             choose_language(
@@ -248,7 +292,8 @@ mod tests {
         };
         assert_eq!(choose(0.9, 3), Language::English);
         assert_eq!(choose(0.5, 3), Language::Portuguese);
-        assert_eq!(choose(0.9, 1), Language::Portuguese);
+        assert_eq!(choose(0.8, 1), Language::Portuguese);
+        assert_eq!(choose(0.9, 1), Language::English);
     }
 
     #[test]

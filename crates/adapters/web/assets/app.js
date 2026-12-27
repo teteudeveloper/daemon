@@ -200,7 +200,7 @@ function stopCountdown() {
   $("confirm").hidden = true;
 }
 
-async function write(text) {
+async function request(text) {
   audio.wake();
   if (turn) await stop();
   ask(text, "text/plain");
@@ -218,21 +218,6 @@ $("orb").addEventListener("click", () => {
 
 $("microphone").addEventListener("click", toggle);
 
-$("keyboard").addEventListener("click", () => {
-  const opens = $("write").hidden;
-  $("write").hidden = !opens;
-  $("keyboard").setAttribute("aria-expanded", String(opens));
-  if (opens) $("text").focus();
-});
-
-$("write").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const text = $("text").value.trim();
-  if (!text) return;
-  $("text").value = "";
-  write(text);
-});
-
 $("controls").addEventListener("click", () => $("panel").showModal());
 for (const button of document.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => button.closest("dialog").close());
@@ -245,7 +230,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
 for (const button of document.querySelectorAll("[data-ask]")) {
   button.addEventListener("click", () => {
     $("panel").close();
-    write(button.dataset.ask);
+    request(button.dataset.ask);
   });
 }
 
@@ -291,8 +276,8 @@ $("options").addEventListener("submit", async (event) => {
   }
 });
 
-$("yes").addEventListener("click", () => write("confirmo"));
-$("no").addEventListener("click", () => write("cancela"));
+$("yes").addEventListener("click", () => request("confirmo"));
+$("no").addEventListener("click", () => request("cancela"));
 
 $("pair").addEventListener("submit", (event) => {
   event.preventDefault();

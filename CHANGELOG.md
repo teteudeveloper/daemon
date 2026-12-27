@@ -4,8 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The phone page is centered on large screens and is operated only by voice
+
 ### Fixed
 
+- Short sentences in other languages were answered in Portuguese
 - A command that failed after being confirmed was proposed again and again
 - "confirmo" said together with the end of the question was ignored
 - "sim, confirmo" and "confirma" are understood

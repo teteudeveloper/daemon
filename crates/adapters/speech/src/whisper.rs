@@ -7,7 +7,7 @@ use std::{
 use async_trait::async_trait;
 use daemon_domain::{
     audio::AudioClip,
-    language::{Language, choose_language, is_short},
+    language::{Language, choose_language},
     speech::{SpeechToText, SttError, SttHint, SttPass, Transcript},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -29,6 +29,7 @@ const MIN_SAMPLES: usize = SAMPLE_RATE as usize * 11 / 10;
 const POSITIONS_PER_SECOND: f64 = 50.0;
 const MAX_POSITIONS: i32 = 1500;
 const PADDING: Duration = Duration::from_millis(600);
+const SURE: f32 = 0.7;
 const MAX_NO_SPEECH: f32 = 0.6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,34 +209,23 @@ impl Models {
         let default = &hint.default_language;
         let threads = self.threads;
         let positions = self.main_positions(speech + PADDING);
-        let choose = |state: &mut WhisperState| {
-            let (detected, confidence) = detect(state, samples, threads)?;
-            let chosen = choose_language(detected, confidence, speech, default);
-            Ok::<_, SttError>((chosen, confidence))
-        };
         let (wake, main) = (&mut self.wake, &mut self.main);
         let (text, guess) = thread::scope(|scope| {
-            let guess = (!is_short(speech)).then(|| scope.spawn(|| choose(wake)));
+            let guess = scope.spawn(|| detect(wake, samples, threads));
             let text = run(main, samples, default, hint, threads, positions);
-            (text, guess.map(|guess| guess.join().map_err(|_| stopped())))
+            (text, guess.join().map_err(|_| stopped()))
         });
-        let text = text?;
         let assumed = Transcript {
-            text,
+            text: text?,
             language: default.clone(),
             language_confidence: 1.0,
         };
-        let Some(guess) = guess else {
-            return Ok(assumed);
-        };
         let (language, confidence) = guess??;
-        if language == *default {
-            return Ok(Transcript {
-                language_confidence: confidence,
-                ..assumed
-            });
+        if language == *default && confidence >= SURE {
+            return Ok(assumed);
         }
-        let (language, confidence) = choose(main)?;
+        let (detected, confidence) = detect(main, samples, threads)?;
+        let language = choose_language(detected, confidence, speech, default);
         if language == *default {
             return Ok(assumed);
         }
@@ -313,14 +303,20 @@ fn detect(
     threads: usize,
 ) -> Result<(Language, f32), SttError> {
     state.pcm_to_mel(samples, threads).map_err(failed)?;
-    let (id, probabilities) = state.lang_detect(0, threads).map_err(failed)?;
-    let language = whisper_rs::get_lang_str(id).unwrap_or_default();
-    let confidence = usize::try_from(id)
-        .ok()
-        .and_then(|id| probabilities.get(id))
-        .copied()
-        .unwrap_or_default();
-    Ok((Language::from_tag(language), confidence))
+    let (_, probabilities) = state.lang_detect(0, threads).map_err(failed)?;
+    let spoken: Vec<(Language, f32)> = (0_i32..)
+        .zip(probabilities)
+        .filter_map(|(id, confidence)| {
+            let language = Language::from_tag(whisper_rs::get_lang_str(id)?);
+            language.has_voice().then_some((language, confidence))
+        })
+        .collect();
+    let total: f32 = spoken.iter().map(|(_, confidence)| confidence).sum();
+    spoken
+        .into_iter()
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(language, confidence)| (language, confidence / total.max(f32::MIN_POSITIVE)))
+        .ok_or_else(|| SttError::Failed("nenhum idioma foi reconhecido".to_owned()))
 }
 
 fn run(
