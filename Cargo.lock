@@ -460,20 +460,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
-name = "daemon-actions"
+name = "daemon-application"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
+ "daemon-config",
  "daemon-domain",
- "jiff",
+ "daemon-ipc",
+ "daemon-memory",
+ "daemon-system",
+ "futures-core",
+ "futures-util",
  "regex",
- "reqwest",
- "rustix",
  "serde",
  "serde_json",
- "thiserror 2.0.24",
  "tokio",
- "zbus",
+ "tracing",
 ]
 
 [[package]]
@@ -487,22 +490,6 @@ dependencies = [
  "ort",
  "rtrb",
  "rubato",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "daemon-brain"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "daemon-domain",
- "futures-core",
- "futures-util",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
  "tokio",
  "tracing",
 ]
@@ -537,6 +524,21 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "daemon-llm"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "daemon-domain",
+ "futures-core",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -578,12 +580,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "daemon-system"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "daemon-domain",
+ "jiff",
+ "regex",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
 name = "daemon-web"
 version = "0.1.0"
 dependencies = [
  "axum",
  "axum-server",
  "base64 0.22.1",
+ "daemon-application",
  "daemon-domain",
  "daemon-ipc",
  "futures-util",
@@ -606,14 +626,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "daemon-actions",
+ "daemon-application",
  "daemon-audio",
- "daemon-brain",
  "daemon-config",
  "daemon-domain",
  "daemon-ipc",
+ "daemon-llm",
  "daemon-memory",
  "daemon-speech",
+ "daemon-system",
  "daemon-web",
  "futures-util",
  "hound",

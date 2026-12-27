@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["apps/*", "crates/adapters/*", "crates/application", "crates/config", "crates/domain", "crates/ipc"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,15 +9,16 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-daemon-actions = { path = "crates/daemon-actions" }
-daemon-audio = { path = "crates/daemon-audio" }
-daemon-brain = { path = "crates/daemon-brain" }
-daemon-config = { path = "crates/daemon-config" }
-daemon-domain = { path = "crates/daemon-domain" }
-daemon-ipc = { path = "crates/daemon-ipc" }
-daemon-memory = { path = "crates/daemon-memory" }
-daemon-speech = { path = "crates/daemon-speech" }
-daemon-web = { path = "crates/daemon-web" }
+daemon-application = { path = "crates/application" }
+daemon-audio = { path = "crates/adapters/audio" }
+daemon-config = { path = "crates/config" }
+daemon-domain = { path = "crates/domain" }
+daemon-ipc = { path = "crates/ipc" }
+daemon-llm = { path = "crates/adapters/llm" }
+daemon-memory = { path = "crates/adapters/memory" }
+daemon-speech = { path = "crates/adapters/speech" }
+daemon-system = { path = "crates/adapters/system" }
+daemon-web = { path = "crates/adapters/web" }
 
 anyhow = "1.0.105"
 async-trait = "0.1.92"

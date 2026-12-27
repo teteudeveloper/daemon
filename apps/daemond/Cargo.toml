@@ -1,0 +1,41 @@
+[package]
+name = "daemond"
+description = "Daemon service: orchestrator and entry point"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["gpu"]
+# Transcribes on the graphics card, through Vulkan.
+gpu = ["daemon-speech/vulkan"]
+# Speaks and transcribes from the terminal. For development only.
+dev-text = ["daemon-application/dev-text", "dep:hound"]
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+daemon-system.workspace = true
+daemon-audio.workspace = true
+daemon-application.workspace = true
+daemon-config.workspace = true
+daemon-domain.workspace = true
+daemon-ipc.workspace = true
+daemon-llm.workspace = true
+daemon-memory.workspace = true
+daemon-speech.workspace = true
+daemon-web.workspace = true
+hound = { workspace = true, optional = true }
+ort.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
