@@ -69,6 +69,10 @@ impl XdgPaths {
         self.config_dir.join("pronunciation.toml")
     }
 
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.config_dir.join("plugins")
+    }
+
     pub fn profile_file(&self) -> PathBuf {
         self.config_dir.join("profile.md")
     }

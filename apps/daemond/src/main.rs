@@ -26,7 +26,7 @@ use daemon_config::{Config, XdgPaths, save_setting};
 use daemon_domain::listening::InputMode;
 use daemon_ipc::{ControlCommand, Face, Status};
 use daemon_memory::SqliteMemory;
-use daemon_system::{AuditLog, DesktopNotifier};
+use daemon_system::{AuditLog, DesktopNotifier, Plugin};
 use daemon_web::{Access, Preferences, Remote};
 use preferences::Settings;
 use tokio::{
@@ -283,11 +283,14 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         reminders: memory,
         notifier: Arc::new(DesktopNotifier),
         clock: Arc::new(SystemTime::now),
-        tools: engines::tools(
-            &config,
-            &engines::boundaries(&config, paths),
-            &engines::sandbox(&config, paths),
-        ),
+        tools: {
+            let sandbox = engines::sandbox(&config, paths);
+            let mut tools = engines::tools(&config, &engines::boundaries(&config, paths), &sandbox);
+            for plugin in Plugin::load_all(&paths.plugins_dir(), &sandbox) {
+                tools.push(Arc::new(plugin));
+            }
+            tools
+        },
         audit: Arc::new(AuditLog::new(paths.audit_file())),
         config,
         config_file,
