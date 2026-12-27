@@ -23,6 +23,7 @@ daemon-speech = { path = "crates/adapters/speech" }
 daemon-system = { path = "crates/adapters/system" }
 daemon-web = { path = "crates/adapters/web" }
 
+ash = "0.38"
 anyhow = "1.0.105"
 async-trait = "0.1.92"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }

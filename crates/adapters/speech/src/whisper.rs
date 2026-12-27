@@ -95,6 +95,7 @@ impl SpeechToText for Whisper {
 struct Models {
     wake: WhisperState,
     main: WhisperState,
+    fits_window: bool,
     threads: usize,
 }
 
@@ -103,9 +104,11 @@ impl Models {
         whisper_rs::install_logging_hooks();
         let started = Instant::now();
         let model = |name: &str| settings.directory.join(format!("ggml-{name}.bin"));
+        let gpu = dedicated_gpu();
         let mut models = Self {
             wake: open(&model(&settings.wake_model), None)?,
-            main: open(&model(&settings.main_model), dedicated_gpu())?,
+            main: open(&model(&settings.main_model), gpu)?,
+            fits_window: gpu.is_none(),
             threads: settings.threads,
         };
         models.warm_up(settings.threads)?;
@@ -157,7 +160,15 @@ impl Models {
             }
             SttPass::CarefulWake => {
                 let language = hint.default_language.clone();
-                let text = run(&mut self.main, &samples, &language, hint, self.threads, 0)?;
+                let positions = self.main_positions(audio.duration());
+                let text = run(
+                    &mut self.main,
+                    &samples,
+                    &language,
+                    hint,
+                    self.threads,
+                    positions,
+                )?;
                 Transcript {
                     text,
                     language,
@@ -180,6 +191,14 @@ impl Models {
 }
 
 impl Models {
+    fn main_positions(&self, audio: Duration) -> i32 {
+        if self.fits_window {
+            encoder_positions(audio)
+        } else {
+            0
+        }
+    }
+
     fn transcribe_all(
         &mut self,
         samples: &[f32],
@@ -188,6 +207,7 @@ impl Models {
     ) -> Result<Transcript, SttError> {
         let default = &hint.default_language;
         let threads = self.threads;
+        let positions = self.main_positions(speech + PADDING);
         let choose = |state: &mut WhisperState| {
             let (detected, confidence) = detect(state, samples, threads)?;
             let chosen = choose_language(detected, confidence, speech, default);
@@ -196,7 +216,7 @@ impl Models {
         let (wake, main) = (&mut self.wake, &mut self.main);
         let (text, guess) = thread::scope(|scope| {
             let guess = (!is_short(speech)).then(|| scope.spawn(|| choose(wake)));
-            let text = run(main, samples, default, hint, threads, 0);
+            let text = run(main, samples, default, hint, threads, positions);
             (text, guess.map(|guess| guess.join().map_err(|_| stopped())))
         });
         let text = text?;
@@ -220,7 +240,7 @@ impl Models {
             return Ok(assumed);
         }
         Ok(Transcript {
-            text: run(main, samples, &language, hint, threads, 0)?,
+            text: run(main, samples, &language, hint, threads, positions)?,
             language,
             language_confidence: confidence,
         })
@@ -236,7 +256,9 @@ fn encoder_positions(audio: Duration) -> i32 {
 
 #[cfg(feature = "vulkan")]
 fn dedicated_gpu() -> Option<i32> {
-    let gpu = whisper_rs::vulkan::list_devices()
+    let gpu = crate::graphics::has_vulkan()
+        .then(whisper_rs::vulkan::list_devices)
+        .unwrap_or_default()
         .into_iter()
         .find(|device| is_dedicated(&device.name));
     match gpu {

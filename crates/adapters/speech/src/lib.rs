@@ -1,5 +1,7 @@
 mod chunks;
 mod filterbank;
+#[cfg(feature = "vulkan")]
+mod graphics;
 mod kokoro;
 mod phonemes;
 mod speaker;
