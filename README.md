@@ -1,118 +1,108 @@
 # Daemon
 
-Assistente pessoal por voz para Linux. Ele ouve, entende, age e responde no próprio computador: áudio e memórias não saem dele, a não ser para os aparelhos que você conectar. Só as pesquisas usam a internet, e levam apenas a pergunta.
+[![CI](https://github.com/teteudeveloper/daemon/actions/workflows/ci.yml/badge.svg)](https://github.com/teteudeveloper/daemon/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-## Instalar
+A personal voice assistant for Linux that listens, understands, acts and answers on your own computer. Written in Rust.
 
-No Arch e derivados:
+[Português](README.pt-BR.md)
 
-```
+> **Status: experimental.** Daemon is developed and tested on a single machine (CachyOS, COSMIC, NVIDIA RTX 3050). Expect rough edges elsewhere.
+
+## Highlights
+
+- **Local by design.** Speech recognition, language model and voice run on your computer. Audio, transcripts and memories never leave it, except for devices you pair yourself.
+- **Natural conversation.** Decides from the words whether you finished, joins what you add before it answers, and stops when you talk over it.
+- **Acts on the system.** Applications, files, volume, media, power, packages and shell commands.
+- **Asks before anything risky.** The language model can only propose. Risky actions run after you say "confirmo", and every action is recorded.
+- **Remembers what you ask it to**, and forgets for real when told to.
+- **Works from your phone.** A web page on your local network, encrypted and paired with a one-time code.
+- **Looks things up.** News, exchange rates, sports, software versions and weather. Only the question is sent.
+
+The assistant understands and speaks **Brazilian Portuguese**. It can also chat in English, Spanish and Italian, but commands and fixed phrases exist only in Portuguese.
+
+## Requirements
+
+| | Minimum | Recommended |
+|---|---|---|
+| System | Linux with PipeWire and systemd | Arch-based, Wayland |
+| Memory | 8 GB | 16 GB |
+| Graphics | none, with slower answers | 6 GB of video memory with Vulkan |
+| Disk | 5 GB, plus about 5 GB to compile | |
+
+## Install
+
+On Arch and derivatives:
+
+```sh
 sudo pacman -S --needed rustup espeak-ng cmake clang pkgconf curl vulkan-headers vulkan-icd-loader spirv-headers shaderc pipewire-audio wireplumber glib2 libnotify xdg-utils ollama-cuda
 rustup default stable
 sudo systemctl enable --now ollama
+
+git clone https://github.com/teteudeveloper/daemon.git
+cd daemon
 ./scripts/install.sh
 ```
 
-Sem placa da NVIDIA, use o pacote `ollama` no lugar de `ollama-cuda`.
+Without an NVIDIA card, use the `ollama` package instead of `ollama-cuda`.
 
-O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1,4 GB de voz e 2,5 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar.
+The installer never uses `sudo`. It compiles the project, downloads the models (about 1.4 GB for speech and 2.5 GB for the language model) and installs everything in your home directory. Run it again to update.
 
-Depois disso, o Daemon inicia com a sessão gráfica. Procure "Daemon" no menu de aplicativos para abri-lo; o mesmo ícone tem as opções de ligar ou desligar o microfone e de encerrar.
+Then open **Daemon** from your application menu.
 
-## Usar
+## Usage
 
-Com o microfone ligado, é só falar. Não precisa chamar pelo nome:
+With the microphone on, just talk:
 
-- "Que horas são?"
-- "Abre o Spotify."
-- "Acha o PDF mais recente e abre."
-- "Lembra que a reunião é na quinta."
-- "Quem é você?"
-- "Para." interrompe a resposta.
-- "Desliga o microfone."
-- "Pode encerrar." fecha o Daemon.
-
-Ele percebe pelas palavras se você terminou. Um pedido completo é respondido logo; uma frase que ficou no ar ("eu queria saber se...") espera até 3 segundos, ajustáveis em `answer_after_seconds`, em `[assistant]`. Se você voltar a falar antes de a resposta começar, ele junta tudo em um pedido só.
-
-Para o que é recente, como notícias, cotações, esportes, versões e previsão do tempo, ele pesquisa sozinho. "Pesquisa sobre..." também funciona. Para desligar, use `enabled = false` em `[web]`.
-
-Como tudo o que é dito vira pedido, desligue o microfone em chamadas ou com a TV ligada. Para ele só atender quando ouvir o nome, use `name_required = true` em `[wake]`.
-
-Ações arriscadas só acontecem depois que você diz "confirmo".
-
-## Falar pelo celular ou por outro computador
-
-Funciona com os aparelhos da mesma rede. Primeiro, ligue o acesso em `~/.config/daemon/daemon.toml` e reinicie com `systemctl --user restart daemond`:
-
-```toml
-[remote]
-enabled = true
-```
-
-Se houver um firewall, libere a porta só para a sua rede. Com o `ufw`, trocando o endereço pelo da sua rede:
-
-```sh
-sudo ufw allow from 192.168.0.0/24 to any port 8443 proto tcp
-```
-
-Depois, clique com o botão direito no ícone do Daemon e escolha **Conectar outro aparelho** (ou use `daemond connect`). Aponte a câmera do celular para o código. Na primeira vez, o navegador avisa que a conexão não é particular: é o certificado feito pelo seu computador, e pode continuar.
-
-- Para o aviso não voltar, siga a página que aparece depois de conectar: ela instala o certificado do seu computador, uma única vez.
-- Toque no orbe para começar e converse normalmente. Para interromper, é só falar por cima ou tocar no orbe.
-- O botão do microfone desliga só a escuta: a resposta continua até o fim. Também dá para escrever.
-- Ações arriscadas mostram os botões Confirmar e Cancelar.
-- `daemond devices` lista os aparelhos, e `daemond disconnect` desconecta todos.
-
-Quem tem um aparelho conectado controla o computador. Só conecte os seus, e não use em redes públicas.
-
-## Indicador
-
-Dois olhos ficam em um canto da tela enquanto o Daemon estiver aberto.
-
-- **Clique:** liga ou desliga o microfone. Uma resposta em andamento continua até o fim; para calá-la, diga "para".
-- **Botão direito:** encerra o Daemon.
-
-| Aparência | Significado |
+| Say | What happens |
 |---|---|
-| azul-acinzentados | esperando você falar |
-| azuis, abertos | ouvindo você |
-| brancos, semicerrados | iniciando, pensando ou executando |
-| cianos | falando |
-| âmbar | esperando o seu "confirmo" |
-| vermelhos, por um instante | algo falhou |
-| cinza, fechados | microfone desligado, sem nada a responder |
+| "Que horas são?" | Tells the time |
+| "Abre o Spotify" | Opens an application |
+| "Acha o PDF mais recente e abre" | Finds a file and opens it |
+| "Lembra que a reunião é na quinta" | Keeps a memory |
+| "Desliga o computador" | Asks for "confirmo" first |
+| "Para" | Stops the answer |
 
-O símbolo do microfone fica vermelho sempre que ele está desligado, mesmo durante uma resposta.
+Everything said while the microphone is on is treated as a request. Turn it off by clicking the eyes on the screen, or require the name with `daemond set wake.name_required true`.
 
-Para um atalho de teclado, associe-o a `~/.local/bin/daemond toggle`.
+The [user guide](docs/user-guide.md) covers the phone page, the indicator and troubleshooting. The [configuration reference](docs/configuration.md) lists every option.
 
-## Configurar
+## Architecture
 
-Crie `~/.config/daemon/daemon.toml` só com o que quiser mudar em relação a [config/daemon.toml](config/daemon.toml). Depois:
-
-```
-daemond check-config
-systemctl --user restart daemond
-```
-
-Se o comando não for encontrado, use `~/.local/bin/daemond`.
-
-Para ele saber quem você é, escreva em `~/.config/daemon/profile.md` o que quiser que ele saiba: profissão, projetos, preferências. Não coloque senhas. Nomes que ele costuma entender errado vão em `vocabulary`, na seção `[stt]`.
-
-## Quando algo não funciona
-
-- Registros: `journalctl --user -u daemond -e`. Eles não incluem o que você disse.
-- Ações executadas: `~/.local/share/daemon/audit.jsonl`.
-- Depois de cinco falhas em dois minutos, o serviço para de tentar. Abra-o pelo menu para tentar de novo.
-
-## Remover
+Daemon follows a hexagonal architecture: the domain defines contracts, the application layer holds the behaviour, and adapters connect it to the outside world.
 
 ```
-./scripts/uninstall.sh
+apps/
+  daemond/        service, command line and wiring
+  orb/            on-screen indicator
+crates/
+  domain/         types, contracts and approval rules, without I/O
+  application/    conversation, understanding and the agent
+  config/         settings and paths
+  ipc/            local socket protocol
+  adapters/
+    audio/        microphone, speaker and voice detection
+    speech/       transcription and synthesis
+    llm/          Ollama
+    memory/       SQLite
+    system/       tools that act on the computer
+    web/          page and server for other devices
 ```
 
-Ele pergunta se deve apagar também as memórias, os modelos e a configuração; `--purge` apaga sem perguntar. O Ollama e o modelo da IA ficam: `ollama rm qwen3:4b-instruct` remove o modelo.
+Read more in [docs/architecture.md](docs/architecture.md) and in the [decision records](docs/adr/README.md).
 
-## Desenvolver
+## Known limitations
 
-Veja a [arquitetura](docs/architecture.md) e as [decisões](docs/decisions/).
+- It does not recognize who is speaking. Anyone near an open microphone can make requests, though risky ones still need a confirmation.
+- The language model is small and can be wrong. Check what matters.
+- Package installation was tested only with `pacman`. GNOME and other distributions are untested.
+
+## Contributing
+
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+
+The models are downloaded separately and keep their own terms. See [third-party components](docs/third-party.md).

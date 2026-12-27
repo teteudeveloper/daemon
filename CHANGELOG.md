@@ -1,0 +1,17 @@
+# Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+### Added
+
+- Voice conversation in Brazilian Portuguese, with answers in English, Spanish and Italian
+- Direct commands for applications, files, volume, media, power and packages
+- Confirmation by voice for risky actions, and an audit log
+- Local language model through Ollama, with tools
+- Conversation and permanent memory
+- Web search and weather
+- On-screen indicator
+- Page for phones and other computers in the local network
+- `daemond set` to change settings
