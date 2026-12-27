@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use daemon_domain::text::fold;
+use daemon_domain::{text::fold, tool_names};
 use regex::Regex;
 
 use crate::pattern;
@@ -32,74 +32,97 @@ fn kind(
 static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| {
     vec![
         kind(
-            &["open_file", "open_application"],
+            &[tool_names::OPEN_FILE, tool_names::OPEN_APPLICATION],
             "abrir|iniciar",
             "abrindo|iniciando",
             "abri|iniciei",
             "abert|iniciad",
         ),
         kind(
-            &["close_application", "force_close"],
+            &[tool_names::CLOSE_APPLICATION, tool_names::FORCE_CLOSE],
             "fechar|encerrar",
             "fechando|encerrando",
             "fechei|encerrei",
             "fechad|encerrad",
         ),
         kind(
-            &["trash_file"],
+            &[tool_names::TRASH_FILE],
             "apagar|excluir|deletar",
             "apagando|excluindo|deletando",
             "apaguei|exclui|deletei",
             "apagad|excluid|deletad",
         ),
         kind(
-            &["move_file", "trash_file"],
+            &[tool_names::MOVE_FILE, tool_names::TRASH_FILE],
             "mover",
             "movendo",
             "movi",
             "movid",
         ),
         kind(
-            &["rename_file"],
+            &[tool_names::RENAME_FILE],
             "renomear",
             "renomeando",
             "renomeei",
             "renomead",
         ),
         kind(
-            &["volume", "media"],
+            &[tool_names::VOLUME, tool_names::MEDIA],
             "aumentar|abaixar|diminuir|reduzir|ajustar|silenciar|pausar|tocar|pular",
             "aumentando|abaixando|diminuindo|reduzindo|ajustando|silenciando|pausando|tocando",
             "aumentei|abaixei|diminui|reduzi|ajustei|silenciei|pausei|pulei",
             "aumentad|abaixad|diminuid|reduzid|ajustad|silenciad|pausad",
         ),
         kind(
-            &["power"],
+            &[tool_names::POWER],
             "desligar|reiniciar|suspender|bloquear",
             "desligando|reiniciando|suspendendo|bloqueando",
             "desliguei|reiniciei|suspendi|bloqueei",
             "desligad|reiniciad|suspens|bloquead",
         ),
         kind(
-            &["find_file", "system_info", "web_search", "weather"],
+            &[
+                tool_names::FIND_FILE,
+                tool_names::SYSTEM_INFO,
+                tool_names::WEB_SEARCH,
+                tool_names::WEATHER,
+            ],
             "pesquisar|verificar|procurar|buscar|checar|consultar|localizar",
             "pesquisando|verificando|procurando|buscando|checando|consultando|localizando",
             "pesquisei|procurei|busquei|chequei|consultei",
             "verificad|consultad",
         ),
         kind(
-            &[],
-            "instalar|baixar|enviar|criar|agendar|executar|salvar",
-            "instalando|baixando|enviando|criando|agendando|executando|salvando",
-            "instalei|baixei|enviei|criei|agendei|executei|salvei",
-            "instalad|baixad|enviad|agendad|executad|salv",
+            &[tool_names::INSTALL_PACKAGE],
+            "instalar",
+            "instalando",
+            "instalei",
+            "instalad",
         ),
+        kind(
+            &[
+                tool_names::RUN_COMMAND,
+                tool_names::RUN_FILE,
+                tool_names::RUN_SHELL,
+            ],
+            "baixar|enviar|criar|executar|salvar",
+            "baixando|enviando|criando|executando|salvando",
+            "baixei|enviei|criei|executei|salvei",
+            "baixad|enviad|executad|salv",
+        ),
+        kind(&[], "agendar", "agendando", "agendei", "agendad"),
     ]
 });
 
 pub fn is_unfounded(sentence: &str, performed: &[String], ordered: bool) -> bool {
     let text = fold(sentence);
-    if sentence.trim_end().ends_with('?') || text.split(' ').any(|word| word == "nao") {
+    if text.split(' ').any(|word| word == "nao") {
+        return false;
+    }
+    if ordered && performed.is_empty() && pretends(&text) {
+        return true;
+    }
+    if sentence.trim_end().ends_with('?') {
         return false;
     }
     KINDS.iter().any(|kind| {
@@ -110,6 +133,15 @@ pub fn is_unfounded(sentence: &str, performed: &[String], ordered: bool) -> bool
             .any(|tool| kind.tools.contains(&tool.as_str()));
         claimed && !done
     })
+}
+
+fn pretends(text: &str) -> bool {
+    static PRETENCE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:poe|ponho|abre|abro|fecha|fecho|aumenta|aumento|abaixa|abaixo|diminui|diminuo|coloca|coloco|pronto|prontinho|feito)\b|\b(?:ja (?:ta|esta)|ta feito|esta feito|deixei|botei|coloquei)\b",
+        )
+    });
+    PRETENCE.is_match(text)
 }
 
 pub fn admits_failure(sentence: &str) -> bool {
@@ -124,10 +156,16 @@ pub fn admits_failure(sentence: &str) -> bool {
 pub fn is_order(request: &str) -> bool {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"\b(?:abr[aei]|abrir|fech[ae]|fechar|encerr[ae]|apagu?[ae]|apagar|exclu[ai]|delet[ae]|mov[ae]|mover|renomei[ae]|aument[ae]|abaix[ae]|diminu[ai]|reduz|pausa|pause|toc[ae]|toque|deslig[ae]|desligue|reinici[ae]|suspend[ae]|bloquei[ae]|instal[ae]|baix[ae]|envi[ae]|mand[ae]|cri[ae]|agend[ae]|execut[ae]|salv[ae]|coloc[ae]|coloque|deix[ae]|bot[ae]|poe|inici[ae])\b",
+            r"\b(?:abr[aei]|abrir|abrisse|fech[ae]|fechar|fechasse|encerr[ae]|apagu?[ae]|apagar|exclu[ai]|delet[ae]|mov[ae]|mover|renomei[ae]|aument[ae]|abaix[ae]|diminu[ai]|reduz|pausa|pause|toc[ae]|toque|deslig[ae]|desligue|reinici[ae]|suspend[ae]|bloquei[ae]|instal[ae]|baix[ae]|envi[ae]|mand[ae]|cri[ae]|agend[ae]|execut[ae]|salv[ae]|coloc[ae]|coloque|deix[ae]|bot[ae]|poe|inici[ae])\b",
         )
     });
-    ORDER.is_match(&fold(request))
+    static QUESTION: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:como|qual|quais|quando|quem|por que|porque|o que|(?:me )?(?:explica|explique|ensina|ensine))\b",
+        )
+    });
+    let text = fold(request);
+    ORDER.is_match(&text) && !QUESTION.is_match(&text)
 }
 
 #[cfg(test)]
@@ -147,6 +185,15 @@ mod tests {
             assert!(is_unfounded(sentence, &[], true), "{sentence}");
             assert!(!is_unfounded(sentence, &opened, true), "{sentence}");
         }
+        for sentence in [
+            "Põe o Firefox aberto pra você, já tá.",
+            "Põe o som pra baixo um pouco, tá bom?",
+            "Prontinho!",
+        ] {
+            assert!(is_unfounded(sentence, &[], true), "{sentence}");
+        }
+        assert!(!is_unfounded("Pronto.", &opened, true));
+        assert!(!is_unfounded("Abre o menu e escolha Salvar.", &[], false));
         assert!(is_unfounded("Aumentei o volume.", &opened, true));
         assert!(is_unfounded("Instalei o programa.", &opened, true));
     }
@@ -169,6 +216,7 @@ mod tests {
     fn orders_are_told_from_questions() {
         assert!(is_order("acha o PDF mais recente e abre"));
         assert!(is_order("Apague o rascunho"));
+        assert!(!is_order("como abrir um arquivo zip?"));
         assert!(!is_order("quando o canal do Panamá foi aberto?"));
     }
 }

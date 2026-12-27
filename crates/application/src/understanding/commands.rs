@@ -93,7 +93,7 @@ pub fn recognize(request: &str) -> Option<Command> {
 fn without_courtesy(text: &str) -> &str {
     rule!(
         BEFORE,
-        r"^(?:(?:por favor|por gentileza|voce pode|voce consegue|pode|poderia|consegue|eu quero que voce|quero que voce|agora|entao|ei|e ai|ai) )+"
+        r"^(?:(?:por favor|por gentileza|voce pode|voce consegue|pode|poderia|consegue|(?:eu )?(?:quero|queria|gostaria) que voce|agora|entao|ei|e ai|ai) )+"
     );
     rule!(
         AFTER,
@@ -257,6 +257,10 @@ fn volume(text: &str) -> Option<VolumeChange> {
     );
     rule!(LOUDER, r"^(?:um pouco )?mais (?P<way>alto|baixo)$");
     rule!(
+        COMPLAINT,
+        r"^(?:(?:o |esse )?(?:som|volume) (?:ta|esta) (?:muito |meio )?(?P<a>alto|baixo)(?: demais)?|(?:ta|esta) (?:muito |meio )?(?P<b>alto|baixo)(?: demais)? (?:o |esse )?(?:som|volume))(?: (?:diminui|diminua|abaixa|abaixe|baixa|aumenta|aumente|sobe)(?: um pouco| mais)?)?$"
+    );
+    rule!(
         MUTE,
         r"^(?:(?:muta|mute|mutar|silencia|silencie|silenciar)(?: o)?(?: (?:som|volume|audio|computador))?|(?:tira|tire|corta|corte|desliga|desligue) o (?:som|audio)|deixa (?:no )?mudo)$"
     );
@@ -286,6 +290,13 @@ fn volume(text: &str) -> Option<VolumeChange> {
         return Some(match &found["way"] {
             "alto" => VolumeChange::Up(None),
             _ => VolumeChange::Down(None),
+        });
+    }
+    if let Some(found) = COMPLAINT.captures(text) {
+        let level = found.name("a").or_else(|| found.name("b"))?;
+        return Some(match level.as_str() {
+            "alto" => VolumeChange::Down(None),
+            _ => VolumeChange::Up(None),
         });
     }
     if MUTE.is_match(text) {
@@ -364,7 +375,7 @@ const ITEM: &str = r"(?:arquivo|documento|pasta|pdf|planilha|foto|imagem|video|a
 fn file(text: &str) -> Option<Command> {
     static OPEN: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"^(?:abre|abra|abrir|abri|mostra|mostre) (?:o |a |meu |minha )?(?P<q>{ITEM}\b.*)$"
+            r"^(?:abre|abra|abrir|abri|abrisse|mostra|mostre|mostrasse) (?:o |a |meu |minha )?(?P<q>{ITEM}\b.*)$"
         ))
     });
     static TRASH: LazyLock<Regex> = LazyLock::new(|| {
@@ -446,13 +457,27 @@ fn application(text: &str) -> Option<Command> {
     );
     rule!(
         CLOSE,
-        r"^(?:fecha|feche|fechar|encerra|encerre|encerrar) (?:o |a |os |as )?(?P<name>.+)$"
+        r"^(?:fecha|feche|fechar|fechasse|encerra|encerre|encerrar) (?:o |a |os |as )?(?P<name>.+)$"
     );
     rule!(
         OPEN,
-        r"^(?:abre|abra|abrir|abri|inicia|inicie|iniciar) (?:o |a |os |as |meu |minha )?(?P<name>.+)$"
+        r"^(?:abre|abra|abrir|abri|abrisse|inicia|inicie|iniciar) (?:o |a |os |as |meu |minha )?(?P<name>.+)$"
     );
-    let name = |rule: &Regex| rule.captures(text).map(|found| found["name"].to_owned());
+    rule!(
+        MENTION,
+        r"^(?:ele|ela|eles|elas|isso|isto|esse|essa|este|esta|aquele|aquela|aquilo)\b"
+    );
+    rule!(KIND, r"^(?:navegador|programa|aplicativo|app) ");
+    let name = |rule: &Regex| {
+        let name = &rule.captures(text)?["name"];
+        let bare = KIND.replace(name, "");
+        let name = if bare.starts_with("padrao") {
+            name
+        } else {
+            &bare
+        };
+        (!MENTION.is_match(name)).then(|| name.to_owned())
+    };
     if let Some(name) = name(&FORCE) {
         return Some(Command::ForceClose { name });
     }
@@ -493,6 +518,32 @@ mod tests {
             ("há quanto tempo o computador está ligado?", Uptime),
         ] {
             assert_eq!(recognize(request), Some(Command::Tell(topic)), "{request}");
+        }
+    }
+
+    #[test]
+    fn indirect_requests() {
+        let open = |name: &str| Command::OpenApplication {
+            name: name.to_owned(),
+        };
+        check(&[
+            (
+                "eu queria que você abrisse o navegador Firefox para mim",
+                open("firefox"),
+            ),
+            ("abre o navegador", open("navegador")),
+            ("abre o navegador padrão", open("navegador padrao")),
+            (
+                "tá muito alto esse som, diminui um pouco",
+                Command::Volume(VolumeChange::Down(None)),
+            ),
+            (
+                "o volume está baixo",
+                Command::Volume(VolumeChange::Up(None)),
+            ),
+        ]);
+        for request in ["agora abre ele", "fecha isso", "abre esse arquivo"] {
+            assert_eq!(recognize(request), None, "{request}");
         }
     }
 

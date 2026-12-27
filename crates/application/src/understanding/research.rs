@@ -50,6 +50,33 @@ pub fn query(request: &str, private_terms: &[String]) -> Option<String> {
     (!vague).then_some(query)
 }
 
+pub fn forecast_city(request: &str) -> Option<String> {
+    static WEATHER: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:previsao do tempo|vai (?:chover|fazer (?:sol|frio|calor))|(?:esta|ta) (?:chovendo|frio|calor)|como (?:e que )?(?:esta|ta|vai estar|fica) o (?:tempo|clima)|(?:qual (?:e )?)?a (?:temperatura|chance de chuva))\b",
+        )
+    });
+    static WHEN: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)[ ,]+(?:hoje|agora|amanhã|amanha|depois de amanhã|depois de amanha|por favor|(?:essa|esta) (?:semana|noite|tarde))\b",
+        )
+    });
+    static CITY: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"(?i)^.+? (?:em|no|na|para|pra)(?: o| a)? (?P<city>\S+(?: \S+){0,4})$")
+    });
+    static NOT_A_CITY: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"\b(?:casa|aqui|dia|semana|mes|mim|computador|cpu|gpu|processador|placa|notebook|pc|lugar|cidade|minha|meu|que|e|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b",
+        )
+    });
+    if !WEATHER.is_match(&fold(request)) {
+        return None;
+    }
+    let text = WHEN.replace_all(request.trim_end_matches(['.', '!', '?', ' ']), "");
+    let city = &CITY.captures(&text)?["city"];
+    (!NOT_A_CITY.is_match(&fold(city))).then(|| city.to_owned())
+}
+
 fn without_order(request: &str) -> String {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -65,6 +92,25 @@ fn without_order(request: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_city_of_a_forecast_is_found() {
+        for (request, city) in [
+            ("Vai chover amanhã em Curitiba?", Some("Curitiba")),
+            ("vai chover em São Paulo amanhã?", Some("São Paulo")),
+            ("Qual a previsão do tempo para o Rio?", Some("Rio")),
+            (
+                "Como está o tempo no Rio de Janeiro hoje?",
+                Some("Rio de Janeiro"),
+            ),
+            ("Vai chover amanhã?", None),
+            ("Vai chover no fim de semana?", None),
+            ("Qual a temperatura da placa de vídeo no computador?", None),
+            ("Abre o Firefox em Curitiba", None),
+        ] {
+            assert_eq!(forecast_city(request).as_deref(), city, "{request}");
+        }
+    }
 
     #[test]
     fn recent_things_are_searched() {

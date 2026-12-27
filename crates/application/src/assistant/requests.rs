@@ -72,9 +72,16 @@ impl Assistant {
                     let (tool, args) = tools::request(command);
                     self.direct(request, tool, args).await;
                 }
+                None if self.agent.offers(tool_names::WEATHER)
+                    && let Some(city) = research::forecast_city(request) =>
+                {
+                    self.look_up(request, tool_names::WEATHER, json!({ "city": city }))
+                        .await;
+                }
                 None => match research::query(request, &self.config.web.private_terms) {
                     Some(query) if self.agent.offers(tool_names::WEB_SEARCH) => {
-                        self.look_up(request, &query).await;
+                        self.look_up(request, tool_names::WEB_SEARCH, json!({ "query": query }))
+                            .await;
                     }
                     _ => self.converse(Turn::new(request)).await,
                 },
@@ -101,15 +108,14 @@ impl Assistant {
         }
     }
 
-    pub(super) async fn look_up(&mut self, request: &str, query: &str) {
-        let args = json!({ "query": query });
+    pub(super) async fn look_up(&mut self, request: &str, tool: &str, args: Value) {
         let call = ToolCall {
-            tool: tool_names::WEB_SEARCH.to_owned(),
+            tool: tool.to_owned(),
             args: args.clone(),
         };
         let mut turn = Turn::with_call(request, call);
-        if let Attempt::Done(report) = self.attempt(tool_names::WEB_SEARCH, args).await {
-            note(&mut turn, tool_names::WEB_SEARCH, report.result);
+        if let Attempt::Done(report) = self.attempt(tool, args).await {
+            note(&mut turn, tool, report.result);
         }
         if self.is_interrupted() {
             self.history.add(turn.close("Interrompido."), now());
