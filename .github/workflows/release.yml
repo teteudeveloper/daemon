@@ -10,6 +10,8 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    env:
+      GGML_NATIVE: "OFF"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
