@@ -20,6 +20,8 @@ pub struct Entry {
     pub generic_names: Vec<String>,
     pub keywords: Vec<String>,
     pub directory: Option<PathBuf>,
+    pub window_class: Option<String>,
+    pub hidden: bool,
     exec: String,
     terminal: bool,
 }
@@ -69,12 +71,11 @@ impl Entry {
         };
 
         let hidden = is_true("NoDisplay")
-            || is_true("Hidden")
-            || field("Type").as_deref() != Some("Application")
             || mentions_desktop("OnlyShowIn") == Some(false)
             || mentions_desktop("NotShowIn") == Some(true);
         let names = localized("Name");
-        if hidden || names.is_empty() {
+        let is_application = field("Type").as_deref() == Some("Application");
+        if is_true("Hidden") || !is_application || names.is_empty() {
             return None;
         }
         Some(Self {
@@ -88,6 +89,8 @@ impl Entry {
                 .map(str::to_owned)
                 .collect(),
             directory: field("Path").map(PathBuf::from),
+            window_class: field("StartupWMClass"),
+            hidden,
             exec: field("Exec")?,
             terminal: is_true("Terminal"),
         })
@@ -107,6 +110,10 @@ impl Entry {
         wrapped.extend(flags.iter().map(|flag| (*flag).to_owned()));
         wrapped.extend(command);
         Some(wrapped)
+    }
+
+    pub fn is_plain(&self) -> bool {
+        split_command(&self.exec).is_some_and(|command| command.len() == 1)
     }
 
     pub fn program(&self) -> Option<String> {
@@ -205,7 +212,8 @@ pub(super) mod tests {
             "NotShowIn=COSMIC;",
         ] {
             let text = format!("[Desktop Entry]\nType=Application\nName=X\nExec=x\n{field}");
-            assert_eq!(Entry::parse(&text, "x".into(), "COSMIC"), None, "{field}");
+            let entry = Entry::parse(&text, "x".into(), "COSMIC");
+            assert!(entry.is_none_or(|entry| entry.hidden), "{field}");
         }
     }
 

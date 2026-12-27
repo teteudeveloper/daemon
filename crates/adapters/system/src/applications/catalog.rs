@@ -7,12 +7,9 @@ use std::{
 use daemon_domain::text::{fold, similarity};
 
 use super::entry::Entry;
+use crate::running::{Identity, is_runtime};
 
 const MIN_SCORE: f64 = 0.75;
-const SHARED_PROGRAMS: &[&str] = &[
-    "bash", "electron", "env", "flatpak", "java", "node", "perl", "python", "python3", "sh",
-    "snap", "wine",
-];
 
 #[derive(Debug)]
 pub struct Catalog {
@@ -37,7 +34,7 @@ impl Catalog {
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
-        self.entries.iter()
+        self.entries.iter().filter(|entry| !entry.hidden)
     }
 
     pub fn by_id(&self, id: &str) -> Option<&Entry> {
@@ -46,8 +43,7 @@ impl Catalog {
 
     pub fn find(&self, asked: &str) -> Option<&Entry> {
         let asked = clean(asked);
-        self.entries
-            .iter()
+        self.entries()
             .map(|entry| (score(entry, &asked), entry))
             .filter(|(score, _)| *score >= MIN_SCORE)
             .max_by(|(a, one), (b, other)| {
@@ -57,15 +53,49 @@ impl Catalog {
             .map(|(_, entry)| entry)
     }
 
-    pub fn exclusive_program(&self, entry: &Entry) -> Option<String> {
-        let program = entry.program()?;
-        let users = self
+    pub fn identity(&self, entry: &Entry) -> Identity {
+        let program = self.exclusive_program(entry);
+        let twins = self
             .entries
             .iter()
-            .filter(|other| other.program().as_ref() == Some(&program))
-            .count();
-        (users == 1 && !SHARED_PROGRAMS.contains(&program.as_str())).then_some(program)
+            .filter(|other| other.id == entry.id || is_twin(entry, other));
+        let mut names: Vec<String> = twins
+            .map(|twin| twin.id.trim_end_matches(".desktop").to_owned())
+            .collect();
+        names.extend(self.exclusive_class(entry));
+        names.extend(program.clone());
+        names.sort();
+        names.dedup();
+        Identity { names, program }
     }
+
+    fn exclusive_class(&self, entry: &Entry) -> Option<String> {
+        let class = entry.window_class.as_ref()?;
+        let shared = is_runtime(&fold(class))
+            || self.entries.iter().any(|other| {
+                other.window_class.as_ref() == Some(class) && other.name() != entry.name()
+            });
+        (!shared).then(|| class.clone())
+    }
+
+    fn exclusive_program(&self, entry: &Entry) -> Option<String> {
+        let program = entry.program()?;
+        let others = self.entries.iter().any(|other| {
+            other.id != entry.id
+                && other.program().as_ref() == Some(&program)
+                && other.name() != entry.name()
+                && (other.is_plain() || !entry.is_plain())
+        });
+        (!others && !is_runtime(&program)).then_some(program)
+    }
+}
+
+fn is_twin(entry: &Entry, other: &Entry) -> bool {
+    let program = entry.program();
+    program.is_some()
+        && program == other.program()
+        && fold(entry.name()) == fold(other.name())
+        && program.is_none_or(|program| !is_runtime(&program))
 }
 
 fn directories() -> Vec<PathBuf> {
@@ -179,8 +209,12 @@ mod tests {
                     "Name=Google Chrome\nGenericName[pt_BR]=Navegador da Internet\nExec=/usr/bin/google-chrome-stable %U",
                 ),
                 entry(
+                    "com.google.Chrome",
+                    "Name=Google Chrome\nNoDisplay=true\nExec=/usr/bin/google-chrome-stable %U",
+                ),
+                entry(
                     "visual-studio-code-electron",
-                    "Name=Visual Studio Code\nExec=code %F",
+                    "Name=Visual Studio Code\nStartupWMClass=Code\nExec=/usr/bin/visual-studio-code-electron %F",
                 ),
                 entry(
                     "term",
@@ -227,11 +261,24 @@ mod tests {
         let catalog = catalog();
         let program = |id: &str| {
             let entry = catalog.by_id(&format!("{id}.desktop")).unwrap();
-            catalog.exclusive_program(entry)
+            catalog.identity(entry).program
         };
         assert_eq!(program("spotify").as_deref(), Some("spotify"));
-        for shared in ["steam", "Brawlhalla", "sober"] {
+        assert_eq!(program("steam").as_deref(), Some("steam"));
+        for shared in ["Brawlhalla", "sober"] {
             assert_eq!(program(shared), None, "{shared}");
         }
+    }
+
+    #[test]
+    fn every_name_a_window_may_register_is_known() {
+        let catalog = catalog();
+        let names = |id: &str| {
+            let entry = catalog.by_id(&format!("{id}.desktop")).unwrap();
+            catalog.identity(entry).names
+        };
+        assert!(names("google-chrome").contains(&"com.google.Chrome".to_owned()));
+        assert!(names("visual-studio-code-electron").contains(&"Code".to_owned()));
+        assert!(!names("steam").contains(&"Brawlhalla".to_owned()));
     }
 }

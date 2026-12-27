@@ -22,7 +22,7 @@ pub(crate) use self::catalog::Catalog;
 use self::entry::Entry;
 use crate::{
     Runner, invalid, parse,
-    running::{self, Identity},
+    running::{self, Identity, Process},
     texts, unverified, verified,
 };
 
@@ -87,11 +87,7 @@ fn approved(action: ApprovedAction, tool: &str) -> Result<(Entry, Identity), Too
     let entry = catalog.by_id(&found.id).ok_or_else(|| {
         ToolError::Refused(format!("{} não está mais instalado", found.application))
     })?;
-    let identity = Identity {
-        id: entry.id.trim_end_matches(".desktop").to_owned(),
-        program: catalog.exclusive_program(entry),
-    };
-    Ok((entry.clone(), identity))
+    Ok((entry.clone(), catalog.identity(entry)))
 }
 
 fn name_in(args: &Value) -> &str {
@@ -173,7 +169,7 @@ impl Tool for OpenApplication {
             .ok_or_else(|| ToolError::Refused(format!("não sei como iniciar {}", entry.name())))?;
         start_detached(
             self.runner.as_ref(),
-            &identity.id,
+            entry.id.trim_end_matches(".desktop"),
             entry.directory.as_ref(),
             &command,
         )
@@ -236,8 +232,8 @@ impl Tool for CloseApplication {
         _: ToolContext,
     ) -> Result<ToolOutcome, ToolError> {
         let (entry, identity) = approved(action, Self::NAME)?;
-        let main = running::main_processes(running::find(&identity));
-        end(&entry, main, Signal::TERM, CLOSING, "Fechei").await
+        let main = || running::main_processes(running::find(&identity));
+        end(entry.name(), main, Signal::TERM, CLOSING, "Fechei").await
     }
 }
 
@@ -286,34 +282,95 @@ impl Tool for ForceClose {
         _: ToolContext,
     ) -> Result<ToolOutcome, ToolError> {
         let (entry, identity) = approved(action, Self::NAME)?;
-        let all = running::find(&identity);
-        end(&entry, all, Signal::KILL, KILLING, "Encerrei").await
+        let all = || running::find(&identity);
+        end(entry.name(), all, Signal::KILL, KILLING, "Encerrei").await
     }
 }
 
 async fn end(
-    entry: &Entry,
-    processes: Vec<running::Process>,
+    name: &str,
+    remaining: impl Fn() -> Vec<Process>,
     signal: Signal,
     patience: Duration,
     done: &str,
 ) -> Result<ToolOutcome, ToolError> {
-    let name = entry.name();
+    let mut processes = remaining();
     if processes.is_empty() {
         return Err(ToolError::Refused(format!("não encontrei {name} aberto")));
     }
-    for process in &processes {
-        process.signal(signal)?;
-    }
+    let programs: Vec<_> = processes
+        .iter()
+        .map(|process| process.program.clone())
+        .collect();
+    let mut signalled = Vec::new();
     let deadline = Instant::now() + patience;
-    while processes.iter().any(running::Process::is_alive) {
+    while !processes.is_empty() {
         if Instant::now() >= deadline {
             return Ok(unverified(
                 format!("Pedi para {name} fechar, mas ele continua aberto."),
-                "the process is still running",
+                "the application is still running",
             ));
         }
+        for process in processes {
+            if !signalled.contains(&process) {
+                process.signal(signal)?;
+                signalled.push(process);
+            }
+        }
         tokio::time::sleep(POLL).await;
+        processes = remaining();
+        processes.retain(|process| programs.contains(&process.program));
     }
     Ok(verified(format!("{done} {name}.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, process::Command};
+
+    use super::*;
+
+    #[test]
+    #[ignore = "looks at the open programs"]
+    fn peek() {
+        let catalog = Catalog::load();
+        for entry in catalog.entries() {
+            let found = running::main_processes(running::find(&catalog.identity(entry)));
+            if !found.is_empty() {
+                println!("{} {:?} {found:?}", entry.name(), catalog.identity(entry));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn closing_is_only_confirmed_when_nothing_is_left() {
+        let program = format!("daemon-stubborn-{}", std::process::id());
+        let path = std::env::temp_dir().join(&program);
+        let copied = Command::new("cp").arg("/usr/bin/bash").arg(&path).status();
+        assert!(copied.unwrap().success());
+        let mut child = Command::new(&path)
+            .args([
+                "-c",
+                "trap '' TERM; while :; do read -t 1 < /dev/zero; done",
+            ])
+            .spawn()
+            .unwrap();
+        tokio::time::sleep(POLL).await;
+        let identity = Identity {
+            names: Vec::new(),
+            program: Some(program),
+        };
+        let find = || running::find(&identity);
+        let patience = Duration::from_millis(600);
+
+        let kept = end("X", find, Signal::TERM, patience, "Fechei").await;
+        assert!(matches!(kept, Ok(ToolOutcome::Unverified { .. })));
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        let ended = end("X", find, Signal::KILL, KILLING, "Encerrei").await;
+        assert!(matches!(ended, Ok(ToolOutcome::Verified { .. })));
+        reaper.join().unwrap();
+        let absent = end("X", find, Signal::TERM, patience, "Fechei").await;
+        assert!(matches!(absent, Err(ToolError::Refused(_))));
+        fs::remove_file(path).unwrap();
+    }
 }

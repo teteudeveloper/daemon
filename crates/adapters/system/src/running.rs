@@ -1,4 +1,8 @@
-use std::{fs, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 use daemon_domain::{action::ToolError, text::fold};
 use rustix::{
@@ -8,12 +12,13 @@ use rustix::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
-    pub id: String,
+    pub names: Vec<String>,
     pub program: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Process {
+    pub program: Option<PathBuf>,
     pid: i32,
     parent: i32,
     started: u64,
@@ -36,13 +41,37 @@ pub fn find(identity: &Identity) -> Vec<Process> {
 }
 
 fn belongs(directory: &Path, identity: &Identity) -> bool {
-    let unit = fs::read_to_string(directory.join("cgroup"))
-        .is_ok_and(|text| unit_of(&text).is_some_and(|unit| unit_is_of(unit, &identity.id)));
-    let program = || {
-        let path = fs::read_link(directory.join("exe")).ok()?;
-        Some(path.file_name()?.to_string_lossy().into_owned())
+    let unit = fs::read_to_string(directory.join("cgroup")).is_ok_and(|text| {
+        unit_of(&text).is_some_and(|unit| identity.names.iter().any(|name| unit_is_of(unit, name)))
+    });
+    let runs = |program: &String| {
+        let Ok(path) = fs::read_link(directory.join("exe")) else {
+            return false;
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name == program.as_str()
+            || (is_runtime(&name)
+                && fs::read_to_string(directory.join("cmdline"))
+                    .is_ok_and(|arguments| hosts(&arguments, program)))
     };
-    unit || (identity.program.is_some() && program() == identity.program)
+    unit || identity.program.as_ref().is_some_and(runs)
+}
+
+pub fn is_runtime(program: &str) -> bool {
+    const RUNTIMES: &[&str] = &[
+        "bash", "electron", "env", "flatpak", "java", "node", "perl", "python", "sh", "snap",
+        "wine",
+    ];
+    let family = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    RUNTIMES.contains(&family)
+}
+
+fn hosts(arguments: &str, program: &str) -> bool {
+    arguments
+        .split(['\0', ' '])
+        .skip(1)
+        .filter(|argument| argument.starts_with("/usr/") || argument.starts_with("/opt/"))
+        .any(|argument| argument.split('/').any(|part| part == program))
 }
 
 fn unit_of(cgroup: &str) -> Option<&str> {
@@ -109,8 +138,15 @@ pub fn main_processes(processes: Vec<Process>) -> Vec<Process> {
     let pids: Vec<i32> = processes.iter().map(|process| process.pid).collect();
     processes
         .into_iter()
-        .filter(|process| !pids.contains(&process.parent))
+        .filter(|process| !ancestors(process.parent).any(|pid| pids.contains(&pid)))
         .collect()
+}
+
+fn ancestors(pid: i32) -> impl Iterator<Item = i32> {
+    std::iter::successors(Some(pid), |pid| {
+        Process::read(*pid).map(|process| process.parent)
+    })
+    .take_while(|pid| *pid > 1)
 }
 
 impl Process {
@@ -121,6 +157,7 @@ impl Process {
             return None;
         }
         Some(Self {
+            program: fs::read_link(format!("/proc/{pid}/exe")).ok(),
             pid,
             parent: fields.get(1)?.parse().ok()?,
             started: fields.get(19)?.parse().ok()?,
@@ -168,6 +205,7 @@ mod tests {
             ),
             (r"app-daemon-google\x2dchrome@17.service", "google-chrome"),
             ("app-gnome-org.gnome.Meld-99.scope", "org.gnome.Meld"),
+            ("app-com.google.Chrome-172102.scope", "com.google.Chrome"),
         ] {
             assert!(unit_is_of(unit, id), "{unit}");
             assert!(!unit_is_of(unit, "code"), "{unit}");
@@ -179,6 +217,19 @@ mod tests {
     }
 
     #[test]
+    fn programs_inside_a_runtime_are_recognized() {
+        assert!(is_runtime("electron43") && is_runtime("python3.14"));
+        assert!(!is_runtime("spotify"));
+        let arguments = "/usr/lib/electron43/electron\0/usr/lib/some-editor/main.js\0";
+        assert!(hosts(arguments, "some-editor"));
+        assert!(!hosts(arguments, "electron"));
+        assert!(!hosts(
+            "/usr/bin/python3\0/home/ana/spotify/list.py\0",
+            "spotify"
+        ));
+    }
+
+    #[test]
     fn only_the_chosen_process_is_signalled() {
         let program = format!("daemon-test-{}", std::process::id());
         let path = std::env::temp_dir().join(&program);
@@ -186,7 +237,7 @@ mod tests {
         assert!(copied.unwrap().success());
         let mut child = Command::new(&path).arg("30").spawn().unwrap();
         let identity = Identity {
-            id: "nothing-with-this-name".to_owned(),
+            names: vec!["nothing-with-this-name".to_owned()],
             program: Some(program),
         };
         let found = main_processes(find(&identity));
