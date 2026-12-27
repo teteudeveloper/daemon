@@ -13,7 +13,7 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use tracing::{info, warn};
 
 use super::{Assistant, now};
-use crate::understanding::reminders::{ReminderRequest, When, describe};
+use crate::understanding::reminders::{Day, ReminderRequest, When, describe};
 
 const CHECK: Duration = Duration::from_secs(20);
 const LATE: Duration = Duration::from_secs(5 * 60);
@@ -128,7 +128,8 @@ impl Assistant {
             ReminderRequest::WithoutTime => {
                 format!("Quando{called}? Diga, por exemplo: me lembra disso às três da tarde.")
             }
-            ReminderRequest::List => self.tell_reminders(),
+            ReminderRequest::List => self.tell_reminders(None),
+            ReminderRequest::Agenda { day } => self.tell_reminders(Some(day)),
             ReminderRequest::Cancel { about } => self.cancel_reminder(&about).await,
             ReminderRequest::CancelAll => {
                 let all = std::mem::take(&mut self.reminders.pending);
@@ -171,10 +172,20 @@ impl Assistant {
         }
     }
 
-    fn tell_reminders(&self) -> String {
+    fn tell_reminders(&self, day: Option<Day>) -> String {
         let called = self.config.assistant.vocative();
+        let now = self.reminders.now();
         let mut pending: Vec<&Reminder> = self.reminders.pending.iter().collect();
+        pending.retain(|reminder| {
+            day.is_none_or(|day| {
+                let due = self.reminders.zoned(reminder.due);
+                due.is_some_and(|due| day.is(&due, &now))
+            })
+        });
         pending.sort_by_key(|reminder| reminder.due);
+        if let Some(day) = day.filter(|_| pending.is_empty()) {
+            return format!("Você não tem nada marcado {}{called}.", day.name());
+        }
         if pending.is_empty() {
             return format!("Você não tem lembretes{called}.");
         }

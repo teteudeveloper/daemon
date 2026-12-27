@@ -53,3 +53,14 @@ async fn reminders_are_listed_and_cancelled() {
     let said = room.wait(400).await.concat();
     assert!(said.contains("Ana") && !said.contains("reunião"), "{said}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_agenda_of_a_day_is_told() {
+    let room = Room::open("agenda");
+    room.say("Marca uma consulta depois de amanhã às 10 da manhã")
+        .await;
+    let said = room.say("O que eu tenho depois de amanhã?").await.concat();
+    assert!(said.contains("uma consulta"), "{said}");
+    let said = room.say("O que eu tenho amanhã?").await.concat();
+    assert!(said.contains("nada marcado amanhã"), "{said}");
+}

@@ -14,6 +14,7 @@ pub enum ReminderRequest {
     Create { what: String, when: When },
     WithoutTime,
     List,
+    Agenda { day: Day },
     Cancel { about: String },
     CancelAll,
 }
@@ -60,12 +61,15 @@ pub fn recognize(request: &str) -> Option<ReminderRequest> {
     });
     static ASK: LazyLock<Regex> = LazyLock::new(|| {
         pattern(&format!(
-            r"^(?:(?:por favor|pode|voce pode) )*(?:me (?:lembra|lembre|lembrar|avisa|avise|avisar|acorda|acorde|acordar)|(?:lembra|lembre|avisa|avise|acorda|acorde) me|(?P<noun>(?:(?:cria|crie|coloca|coloque|poe|ponha|bota|marca|marque|programa|programe|faz|faca|adiciona|agenda|ativa|liga|inicia|inicie|comeca|quero) )?(?:um |o |mais um )?{NOUN}))\b"
+            r"^(?:(?:por favor|pode|voce pode) )*(?:me (?:lembra|lembre|lembrar|avisa|avise|avisar|acorda|acorde|acordar)|(?:lembra|lembre|avisa|avise|acorda|acorde) me|(?P<noun>(?:(?:cria|crie|coloca|coloque|poe|ponha|bota|marca|marque|programa|programe|faz|faca|adiciona|agenda|ativa|liga|inicia|inicie|comeca|quero) )?(?:um |o |mais um )?{NOUN})|(?:marca|marque|agenda|agende|anota|anote)(?: (?:na|em) (?:minha )?agenda)?)\b"
         ))
     });
     let text = fold(request);
     if LIST.is_match(&text) {
         return Some(ReminderRequest::List);
+    }
+    if let Some(day) = agenda(&text) {
+        return Some(day.map_or(ReminderRequest::List, |day| ReminderRequest::Agenda { day }));
     }
     if CANCEL_ALL.is_match(&text) {
         return Some(ReminderRequest::CancelAll);
@@ -87,6 +91,57 @@ pub fn recognize(request: &str) -> Option<ReminderRequest> {
         what: words.without(start, &used),
         when,
     })
+}
+
+fn agenda(text: &str) -> Option<Option<Day>> {
+    static AGENDA: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^(?:(?:e )?(?:o )?que (?:e que )?(?:eu )?(?:tenho|tem)(?: (?:marcado|agendado|pra fazer|para fazer|na (?:minha )?agenda))*|(?:(?:qual (?:e )?|como (?:esta|ta) |me (?:diz|fala|mostra) |mostra |le )?a )?minha agenda|(?:eu )?tenho (?:alguma coisa|algum compromisso|compromissos?|algo)(?: (?:marcad[oa]|agendad[oa]))?)(?: (?:(?:para |pra |de )?(?:(?P<today>hoje)|(?P<after>depois de amanha)|(?P<tomorrow>amanha))|(?:para |pra )?(?:na|no|nesta|neste|nessa|nesse|a|o) (?:proxim[ao] )?(?P<week>segunda|terca|quarta|quinta|sexta|sabado|domingo)(?: feira)?))?$",
+        )
+    });
+    let found = AGENDA.captures(text)?;
+    let day = if found.name("today").is_some() {
+        Some(Day::Today)
+    } else if found.name("tomorrow").is_some() {
+        Some(Day::Tomorrow)
+    } else if found.name("after").is_some() {
+        Some(Day::AfterTomorrow)
+    } else {
+        found
+            .name("week")
+            .and_then(|week| weekday(week.as_str()))
+            .map(Day::On)
+    };
+    (day.is_some() || text.contains("agenda")).then_some(day)
+}
+
+impl Day {
+    pub fn is(self, date: &ZonedDateTime, now: &ZonedDateTime) -> bool {
+        let days = match self {
+            Self::Next | Self::Today => 0,
+            Self::Tomorrow => 1,
+            Self::AfterTomorrow => 2,
+            Self::On(weekday) => i64::from(now.weekday().until(weekday)),
+        };
+        now.date()
+            .checked_add(days.days())
+            .is_ok_and(|day| day == date.date())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Next | Self::Today => "hoje",
+            Self::Tomorrow => "amanhã",
+            Self::AfterTomorrow => "depois de amanhã",
+            Self::On(Weekday::Monday) => "na segunda-feira",
+            Self::On(Weekday::Tuesday) => "na terça-feira",
+            Self::On(Weekday::Wednesday) => "na quarta-feira",
+            Self::On(Weekday::Thursday) => "na quinta-feira",
+            Self::On(Weekday::Friday) => "na sexta-feira",
+            Self::On(Weekday::Saturday) => "no sábado",
+            Self::On(Weekday::Sunday) => "no domingo",
+        }
+    }
 }
 
 struct Words<'a> {
@@ -367,16 +422,7 @@ pub fn describe(due: &ZonedDateTime, now: &ZonedDateTime) -> String {
         0 => format!("às {time}"),
         1 => format!("amanhã às {time}"),
         2..=6 => {
-            let name = match due.weekday() {
-                Weekday::Monday => "na segunda-feira",
-                Weekday::Tuesday => "na terça-feira",
-                Weekday::Wednesday => "na quarta-feira",
-                Weekday::Thursday => "na quinta-feira",
-                Weekday::Friday => "na sexta-feira",
-                Weekday::Saturday => "no sábado",
-                Weekday::Sunday => "no domingo",
-            };
-            format!("{name} às {time}")
+            format!("{} às {time}", Day::On(due.weekday()).name())
         }
         _ => format!("no dia {:02}/{:02} às {time}", due.day(), due.month()),
     }
@@ -450,6 +496,12 @@ mod tests {
                 "23 16:00",
             ),
             ("Me lembra às 3 de sair", "sair", "23 15:00"),
+            (
+                "Marca uma reunião com o João na sexta às 15h",
+                "uma reunião com o João",
+                "25 15:00",
+            ),
+            ("Agenda dentista amanhã às nove", "dentista", "24 09:00"),
             ("Me lembra às 2 de sair", "sair", "24 02:00"),
         ] {
             assert_eq!(
@@ -457,6 +509,36 @@ mod tests {
                 (what.to_owned(), due.to_owned()),
                 "{request}"
             );
+        }
+    }
+
+    #[test]
+    fn the_agenda_is_asked_by_day() {
+        for (request, day) in [
+            ("O que eu tenho amanhã?", Day::Tomorrow),
+            ("o que tenho marcado para hoje", Day::Today),
+            (
+                "Tenho algum compromisso na sexta?",
+                Day::On(Weekday::Friday),
+            ),
+            ("Como está a minha agenda de amanhã?", Day::Tomorrow),
+        ] {
+            assert_eq!(
+                recognize(request),
+                Some(ReminderRequest::Agenda { day }),
+                "{request}"
+            );
+        }
+        assert_eq!(
+            recognize("Qual é a minha agenda?"),
+            Some(ReminderRequest::List)
+        );
+        for request in [
+            "o que eu tenho?",
+            "o que tem no disco",
+            "marca esse arquivo",
+        ] {
+            assert_eq!(recognize(request), None, "{request}");
         }
     }
 
