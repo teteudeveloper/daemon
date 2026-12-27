@@ -1,6 +1,3 @@
-//! Draws every state side by side, to be judged by eye.
-//! `cargo run -p daemon-orb --example sheet -- out.png`
-
 use std::time::Duration;
 
 use daemon_ipc::Face;

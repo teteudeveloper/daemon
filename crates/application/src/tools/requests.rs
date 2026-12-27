@@ -1,5 +1,3 @@
-//! Which tool serves each command, and with what arguments.
-
 use daemon_domain::tool_names;
 use serde_json::{Value, json};
 

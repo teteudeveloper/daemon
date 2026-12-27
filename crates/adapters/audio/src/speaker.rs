@@ -14,20 +14,14 @@ use tokio::sync::oneshot;
 
 use crate::{device::Output, resample::resample};
 
-/// The device is released after this long, so an idle assistant costs nothing
-/// and the next speech follows the current default output.
 const IDLE: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(5);
-/// Time for the last samples to travel from the buffer to the actual speaker.
 const TAIL: Duration = Duration::from_millis(150);
-/// A device that takes nothing for this long is considered lost.
 const STALLED: Duration = Duration::from_secs(2);
 
-/// Plays clips in order, from a thread of its own.
 #[derive(Debug)]
 pub struct Speaker {
     commands: mpsc::Sender<Command>,
-    /// Grows with each stop; commands from an older generation are ignored.
     generation: Arc<AtomicU64>,
     ducked: Arc<AtomicBool>,
 }
@@ -36,7 +30,6 @@ type Reply = oneshot::Sender<Result<(), AudioError>>;
 
 #[derive(Debug)]
 struct Command {
-    /// Without a clip, the command waits for the buffer to be heard.
     clip: Option<AudioClip>,
     generation: u64,
     reply: Reply,
@@ -103,7 +96,6 @@ struct Player {
     output: Option<Output>,
     current: Arc<AtomicU64>,
     ducked: Arc<AtomicBool>,
-    /// The last generation whose leftovers were discarded.
     handled: u64,
 }
 
@@ -112,7 +104,6 @@ impl Player {
         let mut idle_since = Instant::now();
         loop {
             let command = if self.output.is_some() {
-                // Wakes up often enough to silence buffered audio on request.
                 match queue.recv_timeout(POLL * 4) {
                     Ok(command) => command,
                     Err(RecvTimeoutError::Timeout) => {
@@ -152,7 +143,6 @@ impl Player {
         self.handled = current;
         if let Some(output) = &self.output {
             output.discard();
-            // New audio must not enter while the old one is being dropped.
             let started = Instant::now();
             while output.is_discarding() && !output.is_broken() {
                 if started.elapsed() > STALLED {
@@ -165,8 +155,6 @@ impl Player {
     }
 
     fn play(&mut self, clip: &AudioClip, generation: u64) -> Result<(), AudioError> {
-        // Unplugging headphones breaks the stream; a second attempt resumes the
-        // clip on whatever became the default output.
         let mut played = 0.0;
         for _ in 0..2 {
             match self.feed(clip, &mut played, generation) {
@@ -179,7 +167,6 @@ impl Player {
         ))
     }
 
-    /// `played` is the fraction of the clip already sent, whatever the sample rate.
     fn feed(
         &mut self,
         clip: &AudioClip,
@@ -245,7 +232,6 @@ impl Player {
     }
 }
 
-/// The device disappeared midway.
 struct Lost;
 
 fn stopped() -> AudioError {

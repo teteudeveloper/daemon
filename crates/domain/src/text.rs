@@ -1,6 +1,3 @@
-//! Text comparison that ignores how a phrase happened to be transcribed.
-
-/// Lowercases, strips accents and punctuation, and collapses whitespace.
 pub fn fold(text: &str) -> String {
     let mapped: String = text
         .chars()
@@ -33,7 +30,6 @@ pub(crate) fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 1.0 for equal words, 0.0 for entirely different ones.
 pub fn similarity(a: &str, b: &str) -> f64 {
     let longest = a.chars().count().max(b.chars().count());
     if longest == 0 {
@@ -57,7 +53,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Too common to tell what a text is about.
 const COMMON: &[&str] = &[
     "a", "ao", "as", "com", "como", "da", "das", "de", "do", "dos", "e", "ela", "ele", "em", "era",
     "essa", "esse", "esta", "eu", "foi", "isso", "isto", "ja", "la", "mais", "mas", "me", "meu",
@@ -74,7 +69,6 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// How many of the words of `query` are in `text`, from 0 to 1.
 pub fn relevance(query: &str, text: &str) -> f64 {
     let (query, text) = (words(query), words(text));
     if query.is_empty() {
@@ -87,7 +81,6 @@ pub fn relevance(query: &str, text: &str) -> f64 {
     found as f64 / query.len() as f64
 }
 
-/// "Viagem" and "viagens", "trabalho" and "trabalha".
 fn same_root(a: &str, b: &str) -> bool {
     let common = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
     let longest = a.chars().count().max(b.chars().count());

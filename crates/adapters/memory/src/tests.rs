@@ -1,6 +1,5 @@
 use super::*;
 
-/// A database of its own, removed at the end.
 struct Base {
     store: SqliteMemory,
     directory: PathBuf,
@@ -58,7 +57,6 @@ impl Base {
         found.into_iter().map(|item| item.content).collect()
     }
 
-    /// Whether a text is anywhere in the files, erased or not.
     fn contains(&self, text: &str) -> bool {
         fs::read_dir(&self.directory).unwrap().any(|entry| {
             let bytes = fs::read(entry.unwrap().path()).unwrap();
@@ -154,7 +152,6 @@ async fn a_new_fact_takes_the_place_of_the_old_one() {
         content: "moro em Natal".to_owned(),
         replaces: Some(id),
     };
-    // A conversation cannot change what is permanent.
     let other = base.conversation("mudança", &[]).await;
     let refused = base.store.save(new(MemoryScope::Conversation(other))).await;
     assert!(matches!(refused, Err(MemoryError::NotFound)));

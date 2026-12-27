@@ -1,10 +1,7 @@
 use crate::vocabulary::token;
 
-/// Kokoro accepts 512 tokens, two of which mark the start and the end.
 pub(crate) const MAX_TOKENS: usize = 510;
 
-/// Drops phonemes the model does not know and splits what exceeds its limit,
-/// preferring the pauses a person would make.
 pub(crate) fn split(phonemes: &str) -> Vec<String> {
     let known: Vec<char> = phonemes.chars().filter(|c| token(*c).is_some()).collect();
     let mut chunks = Vec::new();

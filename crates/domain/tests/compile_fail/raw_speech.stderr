@@ -1,0 +1,16 @@
+error[E0603]: tuple struct constructor `SpeakableText` is private
+ --> tests/compile_fail/raw_speech.rs:2:39
+  |
+2 |     let _ = daemon_domain::normalize::SpeakableText("14:30".to_owned());
+  |                                       ^^^^^^^^^^^^^ private tuple struct constructor
+  |
+ ::: src/normalize.rs
+  |
+  | pub struct SpeakableText(String);
+  |                          ------ a constructor is private if any of the fields is private
+  |
+note: the tuple struct constructor `SpeakableText` is defined here
+ --> src/normalize.rs
+  |
+  | pub struct SpeakableText(String);
+  | ^^^^^^^^^^^^^^^^^^^^^^^^

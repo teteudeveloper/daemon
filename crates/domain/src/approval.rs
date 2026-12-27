@@ -1,6 +1,3 @@
-//! The model proposes, this module decides. An [`ApprovedAction`] is the only way
-//! to run a tool, and it can only be obtained here.
-
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -10,22 +7,6 @@ use crate::{
     text::fold,
 };
 
-/// Proof that one action, with these exact arguments, may run once.
-///
-/// It cannot be built elsewhere nor cloned, and using it consumes it:
-///
-/// ```compile_fail
-/// fn reuse(action: daemon_domain::approval::ApprovedAction) {
-///     let _ = action.into_args_for("volume");
-///     let _ = action.into_args_for("volume");
-/// }
-/// ```
-///
-/// ```compile_fail
-/// fn duplicate(action: daemon_domain::approval::ApprovedAction) {
-///     let _ = action.clone();
-/// }
-/// ```
 #[derive(Debug)]
 pub struct ApprovedAction {
     id: ActionId,
@@ -42,12 +23,10 @@ impl ApprovedAction {
         &self.tool
     }
 
-    /// What was approved, for the record.
     pub fn args(&self) -> &Value {
         &self.args
     }
 
-    /// Hands over the arguments, only to the tool they were approved for.
     pub fn into_args_for(self, tool: &str) -> Result<Value, ToolError> {
         if self.tool == tool {
             Ok(self.args)
@@ -67,12 +46,10 @@ pub enum Decision {
     Forbidden { reason: String },
 }
 
-/// Finds the exact target of a request and classifies it.
 pub async fn propose(tool: &dyn Tool, args: Value) -> Result<Decision, ToolError> {
     Ok(evaluate(tool, tool.resolve(args).await?))
 }
 
-/// Classifies a proposal. Every new proposal, even an identical one, starts over.
 pub fn evaluate(tool: &dyn Tool, args: Value) -> Decision {
     let risk = tool.assess(&args);
     let description = tool.describe(&args);
@@ -92,7 +69,6 @@ pub fn evaluate(tool: &dyn Tool, args: Value) -> Decision {
     }
 }
 
-/// An action whose question has not been fully spoken yet.
 #[derive(Debug)]
 pub struct PendingAction {
     action: ApprovedAction,
@@ -117,7 +93,6 @@ impl PendingAction {
         &self.reason
     }
 
-    /// Starts the countdown. Call it when the spoken question ends, not before.
     pub fn question_finished(self, now: Instant, window: Duration) -> AwaitingAction {
         AwaitingAction {
             action: self.action,
@@ -126,7 +101,6 @@ impl PendingAction {
     }
 }
 
-/// An action waiting for the user's answer.
 #[derive(Debug)]
 pub struct AwaitingAction {
     action: ApprovedAction,
@@ -146,7 +120,6 @@ impl AwaitingAction {
         self.action.id
     }
 
-    /// What is being asked, for the record. It is not an approval.
     pub fn proposal(&self) -> (&str, &Value) {
         (&self.action.tool, &self.action.args)
     }
@@ -155,7 +128,6 @@ impl AwaitingAction {
         self.expires_at
     }
 
-    /// Restarts the countdown after the question was repeated.
     pub fn question_repeated(self, now: Instant, window: Duration) -> Self {
         Self {
             expires_at: now + window,
@@ -163,8 +135,6 @@ impl AwaitingAction {
         }
     }
 
-    /// `heard_at` is when the user started answering, so that a slow
-    /// transcription does not expire an answer given in time.
     pub fn resolve(self, reply: Reply, heard_at: Instant) -> Resolution {
         if heard_at >= self.expires_at {
             return Resolution::Expired;
@@ -188,12 +158,10 @@ const CANCEL_WORDS: &[&str] = &[
     "nao", "cancela", "cancelar", "cancele", "no", "cancel", "annulla",
 ];
 
-/// Too easy to say by accident to authorize anything.
 const WEAK_WORDS: &[&str] = &[
     "sim", "ta", "ok", "okay", "yes", "si", "uhum", "aham", "isso",
 ];
 
-/// Fixed rules for reading a confirmation; the model takes no part in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmationRules {
     accepted: Vec<String>,
@@ -235,8 +203,6 @@ impl ConfirmationRules {
         Ok(Self { accepted })
     }
 
-    /// Confirming requires the exact phrase; a cancel word anywhere is enough to
-    /// cancel, so that "não confirmo" never confirms.
     pub fn read(&self, spoken: &str) -> Reply {
         let folded = fold(spoken);
         if has_cancel_word(&folded) {

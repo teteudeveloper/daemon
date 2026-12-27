@@ -1,6 +1,3 @@
-//! What was said in the current conversation, so that "abre ele" can be
-//! understood. Kept only in memory.
-
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -8,11 +5,8 @@ use std::{
 
 use daemon_domain::{model::ChatMessage, text::fold};
 
-/// What the model gets must leave room, in its context, for the instructions
-/// and for the current request.
 const MAX_EXCHANGES: usize = 6;
 const MAX_LETTERS: usize = 5_000;
-/// Kept for the summary at the end, which has the context almost for itself.
 const MAX_KEPT: usize = 12_000;
 
 #[derive(Debug)]
@@ -31,8 +25,6 @@ impl History {
         }
     }
 
-    /// Adds a request with everything that answered it. They leave together,
-    /// or the model would see results of calls it did not make.
     pub fn add(&mut self, exchange: Vec<ChatMessage>, now: Instant) {
         self.last = Some(now);
         self.exchanges.push_back(exchange);
@@ -48,13 +40,10 @@ impl History {
         }
     }
 
-    /// Something was said that is not worth keeping, but shows that the
-    /// conversation goes on.
     pub fn touch(&mut self, now: Instant) {
         self.last = Some(now);
     }
 
-    /// The most recent exchanges.
     pub fn messages(&self) -> Vec<ChatMessage> {
         let mut left = MAX_LETTERS;
         let recent = self
@@ -78,23 +67,19 @@ impl History {
             .collect()
     }
 
-    /// When the conversation ends, if nothing else is said.
     pub fn ends_at(&self) -> Option<Instant> {
         self.last.map(|last| last + self.idle)
     }
 
-    /// Ends the conversation, returning everything that was said.
     pub fn take(&mut self) -> Vec<ChatMessage> {
         self.last = None;
         self.exchanges.drain(..).flatten().collect()
     }
 
-    /// Drops the last exchange. Returns whether there was one.
     pub fn forget_last(&mut self) -> bool {
         self.exchanges.pop_back().is_some()
     }
 
-    /// Drops every exchange that mentions a text.
     pub fn forget(&mut self, text: &str) {
         let text = fold(text);
         self.exchanges.retain(|exchange| {

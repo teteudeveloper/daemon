@@ -17,15 +17,12 @@ use crate::{
 };
 
 const SAMPLE_RATE: u32 = 24_000;
-/// Each voice has one style vector for every possible number of tokens.
 const STYLE_SIZE: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KokoroSettings {
-    /// Holds `model.onnx` and the `voices` directory.
     pub directory: PathBuf,
     pub speed: f64,
-    /// Above 1, a higher and younger voice, at the same speed.
     pub pitch: f64,
     pub threads: usize,
 }
@@ -34,7 +31,6 @@ pub struct KokoroSettings {
 pub struct Kokoro(Synthesizer);
 
 impl Kokoro {
-    /// Returns when the model is loaded and ready to speak.
     pub async fn load(
         environment: Environment,
         settings: KokoroSettings,
@@ -94,7 +90,6 @@ impl Engine {
             })
             .ok_or_else(|| TtsError::Failed("frase com tamanho inválido".to_owned()))?
             .to_vec();
-        // The model expects a zero before and after the sentence.
         let mut input = Vec::with_capacity(tokens.len() + 2);
         input.push(0);
         input.extend(tokens);
@@ -111,7 +106,6 @@ impl Engine {
         let mut mixed: Vec<f32> = Vec::new();
         let parts: Vec<&str> = voice.0.split('+').collect();
         for part in &parts {
-            // The name becomes part of a path, so it cannot leave the directory.
             let is_plain =
                 !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             if !is_plain {
@@ -144,8 +138,6 @@ impl Synthesize for Engine {
         for chunk in split(&phonemes) {
             samples.extend(self.infer(&chunk, voice)?);
         }
-        // Playing it faster raises the whole voice, and it was made slower by as
-        // much. Nothing is lost, unlike when a finished voice is processed.
         let sample_rate = (f64::from(SAMPLE_RATE) * self.settings.pitch).round() as u32;
         let clip = AudioClip::new(samples, sample_rate).map_err(failed)?;
         debug!(

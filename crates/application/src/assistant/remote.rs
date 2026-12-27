@@ -1,5 +1,3 @@
-//! Answering who talks from another device, on that device.
-
 use std::{
     mem,
     sync::{Arc, Mutex, PoisonError},
@@ -23,10 +21,8 @@ use crate::{
     understanding::noise::is_noise,
 };
 
-/// Sends the voice to the device, which plays it as it arrives.
 struct RemoteOutput {
     events: mpsc::Sender<RemoteEvent>,
-    /// When the device should finish playing what was sent.
     ends: Mutex<Instant>,
 }
 
@@ -42,7 +38,6 @@ impl RemoteOutput {
 #[async_trait]
 impl AudioOutput for RemoteOutput {
     async fn caption(&self, text: &str) {
-        // If it left, playing reports it.
         let _ = self.events.send(RemoteEvent::Say(text.to_owned())).await;
     }
 
@@ -69,13 +64,11 @@ impl AudioOutput for RemoteOutput {
 
     fn stop(&self) {
         *self.ends.lock().unwrap_or_else(PoisonError::into_inner) = now();
-        // With the queue full, the device is not playing anything either.
         let _ = self.events.try_send(RemoteEvent::Silence);
     }
 }
 
 impl Assistant {
-    /// Attends to one request, while the microphone of the computer is ignored.
     pub(super) async fn on_remote(&mut self, request: RemoteRequest) {
         let RemoteRequest {
             input,
@@ -83,7 +76,6 @@ impl Assistant {
             reply,
         } = request;
         info!("request from another device");
-        // A question is only answered from where it was asked.
         if !self.is_remote
             && let Some(awaiting) = self.pending.take()
         {
@@ -118,7 +110,6 @@ impl Assistant {
             Some(start) => format!("{start} {request}"),
             None => request,
         };
-        // Whoever left early is noticed when the answer is played.
         let _ = reply.send(RemoteEvent::Heard(request.clone())).await;
         if self.pending.is_some() {
             self.on_reply(&request, at).await;

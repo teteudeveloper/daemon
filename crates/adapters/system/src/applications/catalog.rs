@@ -8,23 +8,18 @@ use daemon_domain::text::{fold, similarity};
 
 use super::entry::Entry;
 
-/// Below this, asking for something else is more likely than a bad transcription.
 const MIN_SCORE: f64 = 0.75;
-/// Programs that run other programs, and so identify none.
 const SHARED_PROGRAMS: &[&str] = &[
     "bash", "electron", "env", "flatpak", "java", "node", "perl", "python", "python3", "sh",
     "snap", "wine",
 ];
 
-/// The applications installed at this moment.
 #[derive(Debug)]
 pub struct Catalog {
     entries: Vec<Entry>,
 }
 
 impl Catalog {
-    /// Reading everything takes a few milliseconds, so nothing is kept between
-    /// requests and new applications are found at once.
     pub fn load() -> Self {
         let desktops = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         let mut seen = HashSet::new();
@@ -33,7 +28,6 @@ impl Catalog {
             let mut files = Vec::new();
             collect(&directory, "", &mut files);
             for (path, id) in files {
-                // The user's folder comes first and overrides the system's.
                 if seen.insert(id.clone()) {
                     entries.extend(Entry::read(&path, id, &desktops));
                 }
@@ -50,14 +44,12 @@ impl Catalog {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// The application that best matches what was said.
     pub fn find(&self, asked: &str) -> Option<&Entry> {
         let asked = clean(asked);
         self.entries
             .iter()
             .map(|entry| (score(entry, &asked), entry))
             .filter(|(score, _)| *score >= MIN_SCORE)
-            // On a tie, the shortest name is the least specific one.
             .max_by(|(a, one), (b, other)| {
                 let shorter = other.name().len().cmp(&one.name().len());
                 a.total_cmp(b).then(shorter)
@@ -65,7 +57,6 @@ impl Catalog {
             .map(|(_, entry)| entry)
     }
 
-    /// The program that identifies the application, if no other entry uses it.
     pub fn exclusive_program(&self, entry: &Entry) -> Option<String> {
         let program = entry.program()?;
         let users = self
@@ -85,7 +76,6 @@ fn directories() -> Vec<PathBuf> {
     if let Some(listed) = env::var_os("XDG_DATA_DIRS") {
         directories.extend(env::split_paths(&listed).map(|path| path.join("applications")));
     }
-    // A service may start without the variable, or before Flatpak extends it.
     directories.extend([
         home.join(".local/share/flatpak/exports/share/applications"),
         PathBuf::from("/var/lib/flatpak/exports/share/applications"),
@@ -95,7 +85,6 @@ fn directories() -> Vec<PathBuf> {
     directories
 }
 
-/// Subfolders become part of the identifier, joined by hyphens.
 fn collect(directory: &Path, prefix: &str, files: &mut Vec<(PathBuf, String)>) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
@@ -146,11 +135,9 @@ fn score_name(name: &str, asked: &str) -> f64 {
     if asked.split(' ').all(|word| words.contains(&word)) {
         return 0.95;
     }
-    // Transcribers break and misspell foreign names, as in "spoti fai".
     similarity(&by_sound(name), &by_sound(asked)) * 0.95
 }
 
-/// Writes alike what sounds alike to who transcribes English in Portuguese.
 fn by_sound(text: &str) -> String {
     [
         (" ", ""),
@@ -164,7 +151,6 @@ fn by_sound(text: &str) -> String {
     .fold(text.to_owned(), |text, (from, to)| text.replace(from, to))
 }
 
-/// Short forms such as "vs code" for "Visual Studio Code".
 fn initials(name: &str) -> Vec<String> {
     let words: Vec<&str> = name.split(' ').collect();
     (2..=words.len())
@@ -236,7 +222,6 @@ mod tests {
         }
     }
 
-    /// Otherwise, closing a game would close the whole store.
     #[test]
     fn shared_programs_identify_no_application() {
         let catalog = catalog();

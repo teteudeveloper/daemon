@@ -1,9 +1,3 @@
-//! Lets other devices in the same network talk to the assistant, through a page.
-//!
-//! Whoever gets in can control the computer. So the connection is encrypted,
-//! only local addresses are served, and each device is paired with a code that
-//! the computer itself shows.
-
 mod access;
 mod address;
 mod certificate;

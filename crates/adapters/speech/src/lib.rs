@@ -1,5 +1,3 @@
-//! Speech in both directions: Whisper listens, Supertonic or Kokoro speaks.
-
 mod chunks;
 mod kokoro;
 mod phonemes;

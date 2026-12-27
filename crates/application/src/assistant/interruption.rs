@@ -1,5 +1,3 @@
-//! Being called while speaking or busy.
-
 use std::time::Instant;
 
 use daemon_domain::{
@@ -23,58 +21,44 @@ use crate::{
     voice::Voice,
 };
 
-/// Why the assistant should stop what it is doing.
 #[derive(Debug)]
 pub(super) enum Interruption {
-    /// With what was said, if the person already stopped.
     Called(Called, Option<AudioClip>),
-    /// The answer is no longer wanted.
     Hushed,
-    /// Closed, such as by a click.
     Closed,
 }
 
-/// Someone called the assistant, and has not necessarily finished.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Called {
     pub id: UtteranceId,
     pub at: Instant,
 }
 
-/// What is needed to notice an interruption.
 pub(super) struct Ears<'a> {
     pub events: &'a mut mpsc::Receiver<SpeechEvent>,
     pub stt: &'a dyn SpeechToText,
     pub capture: &'a Capture,
-    /// The speech in progress, which may outlast this.
     pub overlap: &'a mut Option<Called>,
     pub controls: &'a mut mpsc::Receiver<ControlRequest>,
-    /// Whoever talks to it does not need to say its name.
     pub open: bool,
-    /// The answer is for another device, so what is heard here is ignored.
     pub deaf: bool,
     pub voice: &'a Voice,
-    /// The quick look and the careful one, each with its own tolerance.
     pub looks: [(SttHint, WakeMatcher); 2],
 }
 
 impl Ears<'_> {
-    /// Waits until someone calls, for as long as it takes.
     pub async fn interruption(self) -> Interruption {
-        // The volume cannot stay low when this is given up.
         let _volume = Quiet(self.voice);
         loop {
             let event = tokio::select! {
                 biased;
                 control = self.controls.recv() => match control {
                     Some((command, done)) => {
-                        // Whoever asked does not wait for the rest.
                         let _ = done.send(());
                         let muted = self.capture.is_muted();
                         match command {
                             ControlCommand::Quit => return Interruption::Closed,
                             ControlCommand::Stop => return Interruption::Hushed,
-                            // Stops hearing, and not what it is doing.
                             ControlCommand::Mute | ControlCommand::Toggle if !muted => {
                                 self.capture.mute();
                                 *self.overlap = None;
@@ -96,7 +80,6 @@ impl Ears<'_> {
                 event = self.events.recv() => event,
             };
             let Some(event) = event else {
-                // Whoever runs the service finds out that listening ended.
                 return std::future::pending().await;
             };
             if self.deaf {
@@ -104,11 +87,9 @@ impl Ears<'_> {
             }
             let paused = matches!(event, SpeechEvent::Paused { .. });
             let (id, clip, last) = match event {
-                // It was already on its way when the microphone was turned off.
                 SpeechEvent::Started { .. } if self.capture.is_muted() => continue,
                 SpeechEvent::Started { id, at } => {
                     *self.overlap = Some(Called { id, at });
-                    // Makes the name easier to hear.
                     self.voice.give_way(true);
                     continue;
                 }
@@ -128,7 +109,6 @@ impl Ears<'_> {
             if self.is_called(&clip).await {
                 return Interruption::Called(found, paused.then_some(clip));
             }
-            // Only a reaction, or its own echo.
             if paused || last {
                 self.voice.give_way(false);
             }
@@ -141,7 +121,6 @@ impl Ears<'_> {
 
     async fn is_called(&self, clip: &AudioClip) -> bool {
         for (hint, matcher) in &self.looks {
-            // It only looks for the name, which nobody has to say.
             if self.open && hint.pass == SttPass::Wake {
                 continue;
             }
@@ -164,7 +143,6 @@ impl Ears<'_> {
     }
 }
 
-/// Restores the volume.
 struct Quiet<'a>(&'a Voice);
 
 impl Drop for Quiet<'_> {
@@ -173,21 +151,17 @@ impl Drop for Quiet<'_> {
     }
 }
 
-/// How people cut in.
 const OBJECTIONS: &[&str] = &[
     "espera", "pera", "perai", "calma", "nao", "mas", "ei", "escuta", "olha",
 ];
 
-/// Whether someone wants to talk, instead of just reacting to what they hear.
 pub(super) fn takes_the_floor(heard: &str, saying: &str) -> bool {
-    // "Tá bom" stops it after the name, but alone it is only a reaction.
     if is_noise(heard, false) {
         return false;
     }
     if controls::recognize(heard) == Some(Control::Stop) {
         return !fold(saying).split(' ').any(|word| word == fold(heard));
     }
-    // While it is still thinking, there is no answer to react to.
     if saying.trim().is_empty() {
         return true;
     }
@@ -204,8 +178,6 @@ pub(super) fn takes_the_floor(heard: &str, saying: &str) -> bool {
     words >= 3 && !is_echo(heard, saying)
 }
 
-/// The echo is never cancelled entirely, and the transcriber may find the name
-/// in what is left. The other words tell where it came from.
 pub(super) fn is_echo(heard: &str, saying: &str) -> bool {
     let saying = fold(saying);
     let said: Vec<&str> = saying.split(' ').collect();

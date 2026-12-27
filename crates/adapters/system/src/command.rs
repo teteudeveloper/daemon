@@ -1,5 +1,3 @@
-//! Commands that no specific tool covers, always confirmed and with limits.
-
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -19,13 +17,9 @@ use serde_json::{Value, json};
 
 use crate::{Runner, blocked, invalid, parse, runner::Captured, texts};
 
-/// The process itself is ended after this.
 const RUNTIME: Duration = Duration::from_secs(60);
-/// Enough for what the model can use of it.
 const MAX_OUTPUT: usize = 3_000;
-/// Longer than this, nobody can check it by ear.
 const MAX_SPOKEN: usize = 160;
-/// Only read, so that nothing is left half done when they are interrupted.
 const READ_ONLY: &[&str] = &[
     "cat",
     "date",
@@ -61,18 +55,14 @@ const READ_ONLY: &[&str] = &[
     "who",
 ];
 
-/// Where and how far a command can go.
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub runner: Arc<dyn Runner>,
     pub home: PathBuf,
-    /// Out of reach for every command.
     pub protected: Vec<PathBuf>,
 }
 
 impl Sandbox {
-    /// Runs in a unit of its own: without root, with little memory, for a short
-    /// time and without access to the protected folders.
     pub(crate) async fn run(&self, program: &str, args: &[String]) -> Result<Value, ToolError> {
         let unit = Unit::new(Arc::clone(&self.runner));
         let name = format!("--unit={}", unit.name);
@@ -128,7 +118,6 @@ impl Sandbox {
     }
 }
 
-/// Ends the command if whoever waits for it gives up.
 struct Unit {
     name: String,
     runner: Arc<dyn Runner>,
@@ -158,7 +147,6 @@ impl Drop for Unit {
         {
             let (runner, name) = (Arc::clone(&self.runner), std::mem::take(&mut self.name));
             runtime.spawn(async move {
-                // It ends by itself soon, even if this fails.
                 let _ = runner
                     .run("systemctl", &["--user", "--no-block", "stop", &name])
                     .await;
@@ -176,8 +164,6 @@ struct Program {
 }
 
 impl Program {
-    /// Models often write the whole line as the program. Apart, each word can
-    /// be checked, and the program is what it seems to be.
     fn separated(self) -> Result<Self, ToolError> {
         let mut words = self.program.split_whitespace().map(str::to_owned);
         let program = words.next().unwrap_or_default();
@@ -196,7 +182,6 @@ impl Program {
         Ok(Self { program, args })
     }
 
-    /// As it is confirmed: quotes show where each argument ends.
     fn line(&self) -> String {
         let args = self.args.iter().map(|arg| {
             if arg.contains(char::is_whitespace) {
@@ -227,7 +212,6 @@ fn confirm(line: &str, refusal: Option<&str>) -> Risk {
     }
 }
 
-/// Runs one program, without a shell.
 #[derive(Debug, Clone)]
 pub struct RunCommand {
     pub sandbox: Sandbox,
@@ -301,7 +285,6 @@ impl Tool for RunCommand {
     }
 }
 
-/// Runs a line that needs a shell, such as one with pipes.
 #[derive(Debug, Clone)]
 pub struct RunShell {
     pub sandbox: Sandbox,
@@ -356,7 +339,6 @@ impl Tool for RunShell {
     }
 }
 
-/// Says what the symbols do, since they would not be heard.
 fn aloud(line: &str) -> String {
     [
         ("&&", ", e depois, "),
@@ -377,7 +359,6 @@ fn aloud(line: &str) -> String {
     .replace(" ,", ",")
 }
 
-/// How to run a file that is a script, by its extension.
 pub(crate) fn interpreter(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()? {
         "sh" => Some("sh"),

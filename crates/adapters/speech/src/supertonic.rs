@@ -1,6 +1,3 @@
-//! Supertonic 3: reads the letters directly, without a phonetic dictionary, and
-//! refines the voice from noise in a few steps.
-
 use std::{
     collections::HashMap,
     fs,
@@ -21,37 +18,27 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::synthesizer::{Synthesize, Synthesizer, failed, open, unknown};
 
-/// The same noise every time, so that a sentence always sounds the same.
 const SEED: u64 = 0x5eed;
-/// Quieter than this is silence at the edges, which would slow the speech down.
 const SILENCE: f32 = 0.004;
-/// Left before the voice, in seconds, so that it does not start abruptly.
 const START: f64 = 0.03;
-/// The breath after a sentence, and after a comma.
 const BREATH: f64 = 0.28;
 const SHORT_BREATH: f64 = 0.1;
-/// How loud the voice should be, whichever it is, without distorting.
 const LOUDNESS: f32 = 0.11;
 const PEAK: f32 = 0.9;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SupertonicSettings {
-    /// Holds the models and the `voices` directory.
     pub directory: PathBuf,
     pub speed: f64,
-    /// Above 1, a higher and younger voice, at the same speed.
     pub pitch: f64,
-    /// More of them sound better and take longer.
     pub steps: u64,
     pub threads: usize,
 }
 
-/// Voices are identified by language and name, as in "pt/F1".
 #[derive(Debug)]
 pub struct Supertonic(Synthesizer);
 
 impl Supertonic {
-    /// Returns when the model is loaded and ready to speak.
     pub async fn load(
         environment: Environment,
         settings: SupertonicSettings,
@@ -116,7 +103,6 @@ struct Engine {
     estimator: Session,
     vocoder: Session,
     description: Description,
-    /// The number of each character.
     characters: Vec<i64>,
     voices: HashMap<String, VoiceFile>,
     settings: SupertonicSettings,
@@ -209,7 +195,6 @@ impl Engine {
         if self.voices.contains_key(name) {
             return Ok(());
         }
-        // The name becomes part of a path, so it cannot leave the directory.
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(unknown(voice));
         }
@@ -226,8 +211,6 @@ impl Synthesize for Engine {
         self.ensure_voice(voice, name)?;
         let started = Instant::now();
         let samples = self.infer(text, language, name).map_err(failed)?;
-        // Playing it faster raises the whole voice, and it was made slower by as
-        // much. Nothing is lost, unlike when a finished voice is processed.
         let rate = f64::from(self.description.ae.sample_rate) * self.settings.pitch;
         let breath = if text.trim_end().ends_with([',', ';', ':']) {
             SHORT_BREATH
@@ -243,7 +226,6 @@ impl Synthesize for Engine {
     }
 }
 
-/// The letters and accents apart, between marks that tell the language.
 fn tokens(text: &str, language: &str, characters: &[i64]) -> Vec<i64> {
     let text = text.trim();
     let end = if text.ends_with(|c: char| c.is_alphanumeric()) {
@@ -266,7 +248,6 @@ fn trim(samples: &[f32], margin: usize) -> &[f32] {
     &samples[start.saturating_sub(margin)..(end + margin).min(samples.len())]
 }
 
-/// Brings the voice to a comfortable volume.
 fn level(samples: &mut [f32]) {
     let voiced: Vec<f32> = samples
         .iter()
@@ -284,11 +265,9 @@ fn level(samples: &mut [f32]) {
     }
 }
 
-/// Normally distributed.
 fn noise(length: usize) -> Vec<f32> {
     let mut state = SEED;
     let mut uniform = || {
-        // SplitMix64.
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut mixed = state;
         mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -297,7 +276,6 @@ fn noise(length: usize) -> Vec<f32> {
     };
     (0..length)
         .map(|_| {
-            // Box-Muller. The first one cannot be zero, because of the logarithm.
             let radius = (-2.0 * (1.0 - uniform()).ln()).sqrt();
             (radius * (std::f64::consts::TAU * uniform()).cos()) as f32
         })

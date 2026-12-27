@@ -1,5 +1,3 @@
-//! Builds the concrete adapters from the configuration.
-
 use std::{
     collections::HashMap,
     fs, io,
@@ -31,10 +29,8 @@ use ort::environment::Environment;
 use tokio::sync::watch;
 use tracing::warn;
 
-/// Leaves room for the rest of the system on a busy machine.
 const THREADS: usize = 6;
 
-/// ONNX Runtime allows a single environment per process, so it is shared.
 pub fn onnx_environment() -> Result<Environment> {
     ort::environment::init()
         .with_name("daemon")
@@ -115,12 +111,10 @@ pub fn boundaries(config: &Config, paths: &XdgPaths) -> Boundaries {
     )
 }
 
-/// Where the indicator goes.
 pub fn corner(config: &Config) -> Result<Corner> {
     serde_json::from_value(serde_json::json!(config.indicator.corner)).context("indicator.corner")
 }
 
-/// The limits of the commands that no specific tool covers.
 pub fn sandbox(config: &Config, paths: &XdgPaths) -> Sandbox {
     Sandbox {
         runner: Arc::new(SystemRunner),
@@ -129,7 +123,6 @@ pub fn sandbox(config: &Config, paths: &XdgPaths) -> Sandbox {
     }
 }
 
-/// What the assistant knows about the user and the computer from the start.
 pub fn background(paths: &XdgPaths) -> Background {
     let file = paths.profile_file();
     let profile = fs::read_to_string(&file).unwrap_or_else(|error| {
@@ -145,8 +138,6 @@ pub fn background(paths: &XdgPaths) -> Background {
     }
 }
 
-/// Every tool that acts on the system. The ones about the assistant itself
-/// belong to the assistant.
 pub fn tools(config: &Config, boundaries: &Boundaries, sandbox: &Sandbox) -> Vec<Arc<dyn Tool>> {
     let runner = || Arc::clone(&sandbox.runner);
     let boundaries = || boundaries.clone();
@@ -206,7 +197,6 @@ mod tests {
 
     use super::*;
 
-    /// The words of the commands must be the ones each tool accepts.
     #[test]
     fn tools_understand_the_commands() {
         let tools = tools(

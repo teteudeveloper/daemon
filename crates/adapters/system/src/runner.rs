@@ -9,14 +9,10 @@ use tokio::{
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Runs the system's own programs. Tests replace it to touch nothing.
 #[async_trait]
 pub trait Runner: Debug + Send + Sync {
-    /// Returns what the program printed, or fails if it reported an error.
     async fn run(&self, program: &str, args: &[&str]) -> Result<String, ToolError>;
 
-    /// For what may take long or print a lot. Errors reported by the program
-    /// are part of the result.
     async fn capture(
         &self,
         program: &str,
@@ -26,10 +22,8 @@ pub trait Runner: Debug + Send + Sync {
     ) -> Result<Captured, ToolError>;
 }
 
-/// What a program printed, on both outputs, and how it ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Captured {
-    /// Missing when a signal ended it.
     pub code: Option<i32>,
     pub output: String,
     pub truncated: bool,
@@ -41,7 +35,6 @@ pub struct SystemRunner;
 #[async_trait]
 impl Runner for SystemRunner {
     async fn run(&self, program: &str, args: &[&str]) -> Result<String, ToolError> {
-        // Arguments go straight to the program, so no shell can reinterpret them.
         let output = Command::new(program)
             .args(args)
             .env("LC_ALL", "C")
@@ -101,8 +94,6 @@ impl Runner for SystemRunner {
     }
 }
 
-/// Keeps the beginning and throws the rest away, so that the program is not
-/// left waiting for someone to read it.
 async fn read(source: Option<impl AsyncRead + Unpin>, limit: usize) -> (Vec<u8>, bool) {
     let (mut kept, mut truncated) = (Vec::new(), false);
     let Some(mut source) = source else {
@@ -125,7 +116,6 @@ pub(crate) mod fake {
 
     type Answer = Box<dyn Fn(&str) -> Result<String, ToolError> + Send + Sync>;
 
-    /// Records each command line and answers from a function.
     pub struct FakeRunner {
         pub calls: Mutex<Vec<String>>,
         answer: Answer,

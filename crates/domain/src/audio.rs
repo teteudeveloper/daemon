@@ -2,7 +2,6 @@ use std::{fmt, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 
-/// Mono audio, samples in the -1.0..=1.0 range. Cloning is cheap.
 #[derive(Clone, PartialEq)]
 pub struct AudioClip {
     samples: Arc<[f32]>,
@@ -40,7 +39,6 @@ impl AudioClip {
     }
 }
 
-/// Samples are private speech, so they never show up in logs.
 impl fmt::Debug for AudioClip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AudioClip")
@@ -62,20 +60,14 @@ pub enum AudioError {
 
 #[async_trait]
 pub trait AudioOutput: Send + Sync {
-    /// Queues a clip. Returns once it is buffered, so the next one can be
-    /// prepared meanwhile and played without a gap.
     async fn play(&self, clip: AudioClip) -> Result<(), AudioError>;
 
-    /// Waits until everything queued has been heard.
     async fn drain(&self) -> Result<(), AudioError>;
 
-    /// Silences the output at once and forgets what was queued.
     fn stop(&self);
 
-    /// Shows, where there is a screen for it, what is about to be played.
     async fn caption(&self, _text: &str) {}
 
-    /// Lowers the volume while someone talks over it, or restores it.
     fn duck(&self, _quiet: bool) {}
 }
 

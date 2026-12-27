@@ -1,5 +1,3 @@
 #!/bin/sh
-# Lists the applications exactly as COSMIC does, without the "Local - " that it
-# puts before the description of Daemon.
 /usr/lib/pop-launcher/plugins/desktop_entries/desktop-entries "$@" |
     sed -u 's/"description":"Local - \(Desenvolvido por teteudeveloper"\)/"description":"\1/'

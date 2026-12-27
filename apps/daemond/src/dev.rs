@@ -1,5 +1,3 @@
-//! Commands to evaluate the voice and the hearing during development.
-
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -31,8 +29,6 @@ use tokio::sync::{mpsc, watch};
 
 use crate::engines;
 
-/// Covers what the first stage must read well: numbers, times, acronyms and
-/// English terms.
 const PHRASES: [&str; 20] = [
     "Boa tarde, senhor Carlos. O sistema está pronto.",
     "São 14:30, senhor Carlos.",
@@ -56,7 +52,6 @@ const PHRASES: [&str; 20] = [
     "Não tenho certeza, senhor Carlos. Prefiro verificar antes de responder.",
 ];
 
-/// Shows the answers instead of speaking them.
 struct Screen {
     started: Mutex<Instant>,
 }
@@ -74,7 +69,6 @@ impl TextToSpeech for Screen {
     }
 }
 
-/// There is no microphone nor speaker when requests are written.
 struct Nothing;
 
 #[async_trait]
@@ -103,8 +97,6 @@ impl SpeechToText for Nothing {
     }
 }
 
-/// Answers written requests exactly as the service would. As nobody can
-/// confirm, what needs a confirmation is never done.
 pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
     let paths = XdgPaths::from_env()?;
     let screen = Arc::new(Screen {
@@ -201,7 +193,6 @@ async fn open(config: &Config, voice: Option<&str>) -> Result<Voice> {
     engines::voice(config, &XdgPaths::from_env()?, &environment, voice).await
 }
 
-/// What each model understood from a clip, and whether it was the name.
 async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result<bool> {
     let first_look = matcher(config);
     let second_look = second_look(config, &first_look);
@@ -223,7 +214,6 @@ async fn examine(config: &Config, whisper: &Whisper, clip: &AudioClip) -> Result
         };
         let transcript = whisper.transcribe(clip.clone(), hint).await?;
         let found = matcher.find(&transcript.text).is_some();
-        // As in the service, both must agree. The careful one is for interruptions.
         called &= found || pass == SttPass::CarefulWake;
         println!(
             "  {pass:?}: {} [{} {:.2}, {} ms] {}",
@@ -262,7 +252,6 @@ pub async fn test_wake(config: &Config) -> Result<()> {
         paths.models_dir().join("silero/silero_vad.onnx"),
         paths.runtime_dir(),
         InputMode::Listening,
-        // Only the name matters here.
         Duration::from_millis(700),
     )?;
     println!("Pode falar. Ctrl+C encerra.");

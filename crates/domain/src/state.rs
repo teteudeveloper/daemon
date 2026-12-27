@@ -2,7 +2,6 @@ use std::time::Instant;
 
 use crate::action::ActionId;
 
-/// What the assistant is doing right now. The orchestrator owns the transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssistantState {
     Idle,
@@ -20,6 +19,5 @@ pub enum AssistantState {
     FollowUp {
         expires_at: Instant,
     },
-    /// The microphone is released, not merely ignored.
     Muted,
 }

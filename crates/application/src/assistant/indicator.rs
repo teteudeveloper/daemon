@@ -9,7 +9,6 @@ const METER: Duration = Duration::from_millis(60);
 pub fn face(state: &AssistantState) -> Face {
     match state {
         AssistantState::Idle => Face::Idle,
-        // It also hears without the name after an answer, and this must show.
         AssistantState::Listening
         | AssistantState::Transcribing
         | AssistantState::FollowUp { .. } => Face::Listening,
@@ -20,7 +19,6 @@ pub fn face(state: &AssistantState) -> Face {
     }
 }
 
-/// Keeps the volume of the voice in the status, while it matters.
 pub async fn meter(status: Arc<watch::Sender<Status>>, input: Arc<dyn AudioInput>) {
     let mut changes = status.subscribe();
     loop {

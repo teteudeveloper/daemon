@@ -1,16 +1,8 @@
-// A sphere of thin glass that moves with whoever is talking.
-//
-// Several transparent shells are added on top of each other. Each one is
-// brighter where it is seen from the side, as real glass is, so the outline,
-// the folds and the thickness appear by themselves.
-
-// The inner ones are off centre, which makes the glass thicker on one side.
 const SHELLS = [
   { size: 1.0, phase: 0.0, brightness: 1.0, haze: 0.42, shift: [0, 0, 0] },
   { size: 0.93, phase: 0.5, brightness: 0.6, haze: 0.3, shift: [-0.035, 0.04, 0] },
   { size: 0.85, phase: 2.6, brightness: 0.5, haze: 0.22, shift: [0.05, 0.045, 0] },
 ];
-/// The light around it, drawn on a larger sphere.
 const GLOW = 1.5;
 
 const TINTS = {
@@ -30,7 +22,6 @@ uniform float time, level, size, phase;
 const int FACES = 15;
 const float SOFTNESS = 13.0;
 
-// Soft faces, that breathe on their own and swell with the voice.
 float surface(vec3 p) {
   float sum = 0.0;
   for (int i = 0; i < FACES; i++) {
@@ -45,7 +36,6 @@ float surface(vec3 p) {
     sum += pow(max(dot(p, face), 0.0) / height, SOFTNESS);
   }
   float radius = pow(sum + 0.02, -1.0 / SOFTNESS);
-  // Between a cut stone and a bubble.
   return mix(1.0, radius, 0.62 + level * 0.2) * size * (1.0 + level * 0.06);
 }
 `;
@@ -88,7 +78,6 @@ float cloud(vec3 p) {
   return sin(p.x * 1.9 + time * 0.23) * sin(p.y * 2.3 - time * 0.19 + p.z) * sin(p.z * 1.7 + p.x + phase);
 }
 
-// Sharp on one side, and fading into the glass on the other.
 float fold(float distance) {
   return distance > 0.0 ? exp(-distance * 22.0) * 0.55 : exp(distance * 150.0);
 }
@@ -105,10 +94,8 @@ void main() {
     return;
   }
   float side = 1.0 - facing;
-  // A thin bright outline, over the light that the glass spreads.
   float outline = smoothstep(0.86, 1.0, side);
   float body = pow(side, 2.6);
-  // Long folds that cross the glass, as threads of light.
   vec3 d = normalize(direction);
   float bend = 0.16 * cloud(d * 1.2);
   float thread = fold(dot(d, vec3(0.62, 0.48, 0.62)) - 0.42 + bend)
@@ -129,7 +116,6 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 export class Orb {
   mood = "idle";
-  /// Tells how loud the voice is now, from 0 to 1.
   level = () => 0;
 
   #canvas;
@@ -190,7 +176,6 @@ export class Orb {
     this.#last = now;
     const pace = still.matches ? 0.15 : this.mood === "thinking" ? 2.4 : 1;
     const level = Math.min(Math.max(this.level(), 0), 1);
-    // Rises with the syllable, and falls more slowly.
     this.#loudness += (level - this.#loudness) * Math.min(step * (level > this.#loudness ? 20 : 6), 1);
     this.#time += step * pace;
     this.#spin += step * pace * (0.16 + this.#loudness * 0.5);

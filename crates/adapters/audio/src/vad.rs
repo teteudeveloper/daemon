@@ -5,11 +5,9 @@ use ort::{environment::Environment, session::Session, value::Tensor};
 
 use crate::segmenter::{FRAME, SAMPLE_RATE};
 
-/// The model also looks at the end of the previous frame.
 const CONTEXT: usize = 64;
 const STATE_SHAPE: [usize; 3] = [2, 1, 128];
 
-/// Silero voice activity detector.
 pub(crate) struct VoiceDetector {
     session: Session,
     state: Vec<f32>,
@@ -37,7 +35,6 @@ impl VoiceDetector {
         self.context.fill(0.0);
     }
 
-    /// Probability that a frame contains speech.
     pub fn probability(&mut self, frame: &[f32]) -> Result<f32, AudioError> {
         self.infer(frame).map_err(failed)
     }

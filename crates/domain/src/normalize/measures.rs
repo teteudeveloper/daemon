@@ -7,7 +7,6 @@ use super::{
     pattern,
 };
 
-/// Symbol, singular and plural. All of them are masculine; hours are handled as time.
 const UNITS: &[(&str, &str, &str)] = &[
     ("GB", "gigabyte", "gigabytes"),
     ("gb", "gigabyte", "gigabytes"),
@@ -50,7 +49,6 @@ const UNITS: &[(&str, &str, &str)] = &[
     ("mAh", "miliampere-hora", "miliamperes-hora"),
 ];
 
-/// Spells money, percentages, units and every remaining number.
 pub(super) fn expand(text: &str) -> String {
     let text = expand_phones_and_signs(text);
     let text = expand_money(&text);
@@ -99,7 +97,6 @@ fn money(symbol: &str, amount: &Written, scale: Option<&str>) -> String {
         return format!("{amount} {scale}{link} {plural}");
     }
     let cents = match amount.fraction.as_deref() {
-        // "2,5" means fifty cents, not five.
         Some(tenths) if tenths.len() == 1 => format!("{tenths}0"),
         Some(cents) if cents.len() == 2 => cents.trim_start_matches('0').to_owned(),
         Some(_) => return format!("{} {plural}", amount.spell(gender)),
@@ -223,13 +220,11 @@ fn expand_numbers(text: &str) -> String {
             let noun = c.get(3).map_or("", |noun| noun.as_str());
             let spelled = number.spell(gender_of(noun, number.is_one()));
             let space = c.get(2).map_or("", |space| space.as_str());
-            // Consecutive numbers would otherwise be glued together.
             format!("{spelled}{space}{noun}")
         })
         .into_owned()
 }
 
-/// Guesses the gender of the counted noun by its ending, which covers common nouns.
 fn gender_of(noun: &str, singular: bool) -> Gender {
     const MASCULINE: &[&str] = &[
         "dia", "programa", "problema", "sistema", "tema", "mapa", "grama", "cinema", "idioma",

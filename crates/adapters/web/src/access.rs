@@ -1,5 +1,3 @@
-//! Which devices may talk to the assistant.
-
 use std::{
     fs, io,
     io::Write,
@@ -17,11 +15,9 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-/// Without the ones that look alike.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH: usize = 8;
 const CODE_LASTS: Duration = Duration::from_secs(5 * 60);
-/// Guessing one in a trillion has no chance with this few attempts.
 const ATTEMPTS: u32 = 5;
 const MAX_DEVICES: usize = 20;
 const MAX_NAME: usize = 40;
@@ -36,8 +32,6 @@ pub enum AccessError {
     Storage(#[from] io::Error),
 }
 
-/// A device that was paired. Its key is only kept as a digest, so the file is
-/// not enough to get in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub name: String,
@@ -55,7 +49,6 @@ struct Code {
 #[derive(Debug, Clone)]
 pub struct Access {
     directory: PathBuf,
-    /// There is one at a time, and it works once.
     code: Arc<Mutex<Option<Code>>>,
 }
 
@@ -72,7 +65,6 @@ fn fingerprint(key: &str) -> String {
 }
 
 impl Access {
-    /// `directory` is where the devices and the certificate are kept.
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
@@ -92,7 +84,6 @@ impl Access {
         self.code.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A new code, which replaces the previous one.
     pub fn invite(&self) -> Result<String, AccessError> {
         let text: String = random::<CODE_LENGTH>()?
             .iter()
@@ -106,7 +97,6 @@ impl Access {
         Ok(text)
     }
 
-    /// Exchanges the code for the key of a new device.
     pub fn pair(&self, attempt: &str, name: &str) -> Result<String, AccessError> {
         let attempt: String = attempt
             .chars()
@@ -144,7 +134,6 @@ impl Access {
         Ok(key)
     }
 
-    /// Read every time, so that removing them has effect at once.
     pub fn devices(&self) -> Vec<Device> {
         fs::read_to_string(self.file())
             .ok()
@@ -153,12 +142,10 @@ impl Access {
     }
 
     pub(crate) fn allows(&self, key: &str) -> bool {
-        // Comparing digests tells nothing about the key by the time it takes.
         let digest = fingerprint(key);
         self.devices().iter().any(|device| device.digest == digest)
     }
 
-    /// Disconnects every device.
     pub fn forget_all(&self) -> Result<(), AccessError> {
         *self.code() = None;
         match fs::remove_file(self.file()) {
@@ -174,7 +161,6 @@ impl Access {
     }
 }
 
-/// Replaces a file at once, readable only by the user.
 pub(crate) fn write_private(directory: &Path, file: &Path, text: &str) -> io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
@@ -210,7 +196,6 @@ pub(crate) mod tests {
         let access = access("pair");
         assert!(access.pair("ABCDEFGH", "x").is_err());
         let code = access.invite().unwrap();
-        // However it was typed.
         let typed = format!("{}-{}", code[..4].to_lowercase(), &code[4..]);
         let key = access.pair(&typed, "Celular\n").unwrap();
         assert!(access.allows(&key) && !access.allows("outra") && !access.allows(""));

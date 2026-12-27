@@ -1,6 +1,3 @@
-//! A window that the window manager ignores, for X11 and for desktops without
-//! the layer shell, where it goes through Xwayland.
-
 use std::{
     os::fd::{AsFd, BorrowedFd},
     time::Duration,
@@ -47,7 +44,6 @@ impl X11 {
         let (connection, screen) = x11rb::connect(None)?;
         let screen = &connection.setup().roots[screen];
         let root = screen.root;
-        // Transparency needs a visual with an alpha channel.
         let visual = screen
             .allowed_depths
             .iter()
@@ -66,7 +62,6 @@ impl X11 {
             .background_pixel(0)
             .border_pixel(0)
             .colormap(colormap)
-            // Neither focus nor decoration.
             .override_redirect(1)
             .event_mask(EventMask::BUTTON_PRESS | EventMask::EXPOSURE);
         let side = SIZE as u16;
@@ -99,7 +94,6 @@ impl X11 {
     }
 
     fn position(&self, corner: Corner) -> Result<(i32, i32)> {
-        // With several screens, the root covers them all.
         let monitors = self.connection.randr_get_monitors(self.root, true)?.reply();
         let monitor = monitors.ok().and_then(|reply| {
             let primary = reply.monitors.iter().find(|monitor| monitor.primary);
@@ -211,7 +205,6 @@ impl Stage for X11 {
             }
             pending = self.connection.poll_for_event()?;
         }
-        // Finds out that the screen is gone, instead of drawing for nobody.
         self.connection.sync().context("a tela não responde")?;
         Ok(clicked)
     }

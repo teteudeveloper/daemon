@@ -1,16 +1,12 @@
-//! Cleans what comes from the web.
-
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
 
 pub(super) fn pattern(text: &str) -> Regex {
-    // They are constants, checked by the tests.
     #[allow(clippy::expect_used)]
     Regex::new(text).expect("valid pattern")
 }
 
-/// Text without tags nor entities, in one line.
 pub(super) fn plain(html: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)<[^>]*>"));
     static ENTITY: LazyLock<Regex> =

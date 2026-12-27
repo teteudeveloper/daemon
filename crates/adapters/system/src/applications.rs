@@ -1,5 +1,3 @@
-//! Opening and closing installed applications.
-
 mod catalog;
 mod entry;
 
@@ -30,19 +28,16 @@ use crate::{
 
 const POLL: Duration = Duration::from_millis(250);
 const OPENING: Duration = Duration::from_secs(8);
-/// Seen this many times in a row, the program did not just start and crash.
 const STEADY: u32 = 3;
 const CLOSING: Duration = Duration::from_secs(8);
 const KILLING: Duration = Duration::from_secs(3);
 
-/// What the user asks for, before the application is known.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Asked {
     application: String,
 }
 
-/// The application found, which is what gets confirmed and executed.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Found {
@@ -73,8 +68,6 @@ async fn resolve(runner: &dyn Runner, args: &Value) -> Result<Value, ToolError> 
     Ok(json!({ "application": entry.name(), "id": entry.id }))
 }
 
-/// Some applications are better known by what they do, and the system knows
-/// which one the user prefers.
 fn default_for(asked: &str) -> Option<(&'static str, &'static [&'static str])> {
     match fold(asked).as_str() {
         "navegador" | "navegador de internet" | "navegador da internet" | "internet" => {
@@ -88,7 +81,6 @@ fn default_for(asked: &str) -> Option<(&'static str, &'static [&'static str])> {
     }
 }
 
-/// Reads the arguments again at the time of execution.
 fn approved(action: ApprovedAction, tool: &str) -> Result<(Entry, Identity), ToolError> {
     let found: Found = parse(&action.into_args_for(tool)?)?;
     let catalog = Catalog::load();
@@ -110,7 +102,6 @@ fn assess(args: &Value, risk: Risk) -> Risk {
     parse::<Found>(args).map_or_else(|_| invalid(), |_| risk)
 }
 
-/// Starts an application in a unit of its own, so it outlives this service.
 #[derive(Debug, Clone)]
 pub struct OpenApplication {
     pub runner: Arc<dyn Runner>,
@@ -120,7 +111,6 @@ impl OpenApplication {
     pub const NAME: &'static str = daemon_domain::tool_names::OPEN_APPLICATION;
 }
 
-/// Starts a command as an independent unit of the user's session.
 pub(crate) async fn start_detached(
     runner: &dyn Runner,
     id: &str,
@@ -140,7 +130,6 @@ pub(crate) async fn start_detached(
         "--quiet",
         "--collect",
         "--slice=app.slice",
-        // Many programs start another process and leave.
         "--property=ExitType=cgroup",
         &unit,
     ];
@@ -210,7 +199,6 @@ impl Tool for OpenApplication {
     }
 }
 
-/// Asks an application to quit, as closing its window would.
 #[derive(Debug, Clone)]
 pub struct CloseApplication {
     pub runner: Arc<dyn Runner>,
@@ -248,13 +236,11 @@ impl Tool for CloseApplication {
         _: ToolContext,
     ) -> Result<ToolOutcome, ToolError> {
         let (entry, identity) = approved(action, Self::NAME)?;
-        // The others are children, and leave with the main process.
         let main = running::main_processes(running::find(&identity));
         end(&entry, main, Signal::TERM, CLOSING, "Fechei").await
     }
 }
 
-/// Ends an application that no longer answers.
 #[derive(Debug, Clone)]
 pub struct ForceClose {
     pub runner: Arc<dyn Runner>,

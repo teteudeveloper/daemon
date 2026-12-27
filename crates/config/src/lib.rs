@@ -1,6 +1,3 @@
-//! Configuration: the user's file is layered over the built-in defaults, and
-//! every problem is reported at once, by field name.
-
 mod merge;
 mod paths;
 mod pronunciation;
@@ -15,13 +12,11 @@ use std::{
 
 pub use paths::{HomeNotFound, XdgPaths};
 pub use pronunciation::{load_pronunciations, parse_pronunciations, valid_pronunciation};
-pub use save::{save_assistant_name, save_pronunciation};
+pub use save::{save_assistant_name, save_pronunciation, save_setting};
 pub use schema::{Assistant, Config, Llm, Memory, Security, Stt, Tts, Wake};
 
-/// The documented file shipped with the project is the single source of defaults.
 const DEFAULT_CONFIG: &str = include_str!("../../../config/daemon.toml");
 
-/// One invalid field, identified by its full path, such as `wake.max_word_position`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub field: String,
@@ -63,12 +58,10 @@ fn list(problems: &[Problem]) -> String {
 }
 
 impl Config {
-    /// Reads and validates a file.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         Self::parse(&read_file(path)?)
     }
 
-    /// Validates `text` layered over the defaults. Empty text yields the defaults.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let defaults = parse_table(DEFAULT_CONFIG)?;
         let user = parse_table(text)?;
@@ -129,7 +122,6 @@ mod tests {
         let slower = Config::parse("[assistant]\nanswer_after_seconds = 4").unwrap();
         assert_eq!(slower.assistant.answer_after_seconds, 4.0);
         assert_eq!(config.tts.voices["pt-BR"], "pm_santa");
-        // Set for one language, and the others follow it.
         assert_eq!(config.tts.matching_voices()["en"], "am_michael");
         assert!(!config.tts.is_supertonic() && !config.tts.is_feminine());
     }

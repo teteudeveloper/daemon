@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `ApprovedAction` in the current scope
+ --> tests/compile_fail/cloned_approval.rs:2:20
+  |
+2 |     let _ = action.clone();
+  |                    ^^^^^ method not found in `ApprovedAction`

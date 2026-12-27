@@ -1,6 +1,3 @@
-//! Finds answers that promise or report an action. Small models sometimes say
-//! "abri o arquivo" without calling any tool, and that must not be spoken.
-
 use std::sync::LazyLock;
 
 use daemon_domain::text::fold;
@@ -8,13 +5,9 @@ use regex::Regex;
 
 use crate::pattern;
 
-/// Each kind of action: the tools that perform it, how it is promised or
-/// reported, and how its result is described.
 struct Kind {
     tools: &'static [&'static str],
-    /// "vou abrir", "abri"
     first_person: Regex,
-    /// "foi aberto"
     passive: Regex,
 }
 
@@ -94,7 +87,6 @@ static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| {
             "pesquisei|procurei|busquei|chequei|consultei",
             "verificad|consultad",
         ),
-        // Nothing does these yet.
         kind(
             &[],
             "instalar|baixar|enviar|criar|agendar|executar|salvar",
@@ -105,13 +97,8 @@ static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| {
     ]
 });
 
-/// Whether a sentence speaks of an action that no tool performed.
-///
-/// `ordered` tells that the user asked for an action. Otherwise "o canal foi
-/// aberto em 1914" is just an answer.
 pub fn is_unfounded(sentence: &str, performed: &[String], ordered: bool) -> bool {
     let text = fold(sentence);
-    // "Não abri", "quer que eu abra?" and the like promise nothing.
     if sentence.trim_end().ends_with('?') || text.split(' ').any(|word| word == "nao") {
         return false;
     }
@@ -125,18 +112,15 @@ pub fn is_unfounded(sentence: &str, performed: &[String], ordered: bool) -> bool
     })
 }
 
-/// Whether a sentence tells that something did not work.
 pub fn admits_failure(sentence: &str) -> bool {
     static FAILURE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
             r"\b(?:nao|nenhum|nenhuma|nada|falh\w+|erros?|problemas?|infelizmente|impossivel|sem sucesso)\b",
         )
     });
-    // A question is the other honest way out.
     sentence.trim_end().ends_with('?') || FAILURE.is_match(&fold(sentence))
 }
 
-/// Whether a request asks for something to be done.
 pub fn is_order(request: &str) -> bool {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(

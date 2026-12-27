@@ -1,5 +1,3 @@
-//! The drawing: a penguin's eyes in a dark circle.
-
 use std::time::Duration;
 
 use daemon_ipc::Face;
@@ -8,12 +6,9 @@ use tiny_skia::{
     RadialGradient, Rect, SpreadMode, Stroke, Transform,
 };
 
-/// Side of the square, before the scale of the screen.
 pub const SIZE: u32 = 88;
-/// Radius of the circle, within the square. What is left is for the glow.
 pub const RADIUS: f32 = 34.0;
 
-/// Where the microphone is, both across and down, and its radius.
 pub const BADGE: f32 = CENTER + 23.5;
 pub const BADGE_RADIUS: f32 = 11.0;
 
@@ -22,18 +17,13 @@ const BODY: [u8; 3] = [13, 17, 25];
 const PUPIL: [u8; 3] = [9, 12, 19];
 const FAILURE: [u8; 3] = [255, 69, 58];
 
-/// One moment of the animation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
     pub face: Face,
-    /// Something just failed.
     pub failed: bool,
     pub muted: bool,
-    /// How loud the person is talking, from 0 to 1.
     pub level: f32,
-    /// From 0, invisible, to 1.
     pub presence: f32,
-    /// Since the indicator appeared.
     pub time: Duration,
 }
 
@@ -48,18 +38,14 @@ fn color(face: Face) -> [u8; 3] {
     }
 }
 
-/// Between blinks, in seconds.
 const BLINK: f64 = 4.2;
-/// The middle of a blink, and half of how long it takes.
 const BLINK_AT: f64 = 4.05;
 const HALF_BLINK: f64 = 0.12;
 
-/// How long until the drawing changes by itself. Nothing means never.
 pub fn next_movement(pose: &Pose) -> Option<Duration> {
     match pose.face {
         _ if pose.failed => Some(Duration::ZERO),
         Face::Hidden | Face::Confirming | Face::Muted => None,
-        // At rest, it only blinks, so that being always there costs nothing.
         Face::Idle => {
             let moment = pose.time.as_secs_f64() % BLINK;
             let left = BLINK_AT - HALF_BLINK - moment;
@@ -69,7 +55,6 @@ pub fn next_movement(pose: &Pose) -> Option<Duration> {
     }
 }
 
-/// How open the eyes are, from 0 to 1. They blink now and then.
 fn openness(pose: &Pose) -> f32 {
     let blinking = match pose.face {
         Face::Idle | Face::Listening | Face::Speaking => {
@@ -88,13 +73,11 @@ fn openness(pose: &Pose) -> f32 {
     open * blinking
 }
 
-/// Slow and soft, between 0 and 1.
 fn wave(time: Duration, period: f64) -> f32 {
     let phase = time.as_secs_f64() / period * std::f64::consts::TAU;
     (0.5 - 0.5 * phase.cos()) as f32
 }
 
-/// Draws a moment, `scale` times larger. The background is transparent.
 pub fn draw(pose: &Pose, scale: u32) -> Option<Pixmap> {
     let mut canvas = Canvas {
         pixmap: Pixmap::new(SIZE * scale, SIZE * scale)?,
@@ -106,7 +89,6 @@ pub fn draw(pose: &Pose, scale: u32) -> Option<Pixmap> {
     } else {
         color(pose.face)
     };
-    // Only what asks for attention glows; confirming stays still.
     let strength = match pose.face {
         _ if pose.failed => 0.55,
         Face::Thinking => 0.12 + 0.30 * wave(pose.time, 2.6),
@@ -196,8 +178,6 @@ impl Canvas {
         }
     }
 
-    /// Tells at a glance whether it is listening. It is part of the circle, and
-    /// clicking anywhere on it has the same effect.
     fn microphone(&mut self, muted: bool) -> Option<()> {
         const X: f32 = BADGE;
         const Y: f32 = BADGE;
@@ -231,7 +211,6 @@ impl Canvas {
         Some(())
     }
 
-    /// `side` is -1 for the left one and 1 for the right one.
     fn eye(
         &mut self,
         side: f32,
@@ -245,7 +224,6 @@ impl Canvas {
         const HEIGHT: f32 = 11.4;
         let x = CENTER + side * 12.2;
         if open < 0.12 {
-            // Closed, as someone who sleeps.
             let mut lid = PathBuilder::new();
             lid.move_to(x - WIDTH * 0.82, y);
             lid.quad_to(x, y + 6.2, x + WIDTH * 0.82, y);
@@ -254,7 +232,6 @@ impl Canvas {
         }
         let eye = oval(x, y, WIDTH, HEIGHT)?;
         self.fill(eye, tint, alpha);
-        // Close to each other, so that it looks at whoever is in front.
         let grow = 1.0 + 0.16 * pose.level;
         let (px, py) = (x - side * 1.7, y + 1.0);
         self.fill(oval(px, py, 4.7 * grow, 6.2 * grow)?, PUPIL, alpha.max(0.9));
@@ -264,7 +241,6 @@ impl Canvas {
             0.95 * alpha,
         );
 
-        // The lid comes from above, in the color of the body and slightly tilted.
         let hidden = (1.0 - open) * HEIGHT * 2.0;
         if hidden > 0.5 {
             let edge = y - HEIGHT + hidden;
@@ -310,7 +286,6 @@ mod tests {
         }
     }
 
-    /// The color of the eyes, at the outer side of the left one.
     fn eye_color(pose: &Pose) -> [u8; 3] {
         let pixmap = draw(pose, 1).unwrap();
         let color = pixmap.pixel(26, 46).unwrap().demultiply();

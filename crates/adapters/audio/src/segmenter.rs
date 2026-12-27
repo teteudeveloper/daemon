@@ -9,42 +9,28 @@ use daemon_domain::{
 };
 
 pub(crate) const SAMPLE_RATE: u32 = 16_000;
-/// The detector analyses fixed blocks of 32 ms.
 pub(crate) const FRAME: usize = 512;
 
-/// Speech starts above the first threshold and ends below the second, so that
-/// the decision does not flicker in between.
 const START_PROBABILITY: f32 = 0.5;
 const END_PROBABILITY: f32 = 0.35;
-/// Kept from before the detection, or the first consonant would be lost.
 const PRE_ROLL: usize = frames(300);
 const MIN_SPEECH: usize = frames(200);
-/// Longer than most gaps between words. The words said until then tell whether
-/// it is the end.
 const PAUSE: usize = frames(200);
-/// After something that did not matter, listens again this soon.
 const REST: usize = frames(700);
-/// Silence kept at the end. More than this makes the transcriber invent words.
 const TAIL: usize = frames(600);
-/// Long enough for "não, espera", and for "Daemon" and a word or two.
 const GLIMPSES: [usize; 2] = [frames(700), frames(1_200)];
-/// Long enough for "ô meu querido Daemon", short enough to answer quickly.
 const OPENING: usize = frames(2_500);
-/// Enough to explain something at length.
 const MAX_SPEECH: usize = frames(120_000);
 
 const fn frames(millis: usize) -> usize {
     millis * SAMPLE_RATE as usize / 1000 / FRAME
 }
 
-/// Cuts a stream of audio frames into utterances.
 #[derive(Debug)]
 pub(crate) struct Segmenter {
-    /// Frames of silence that end an utterance.
     patience: usize,
     pre_roll: VecDeque<f32>,
     current: Option<Utterance>,
-    /// The utterance was rejected; nothing is kept until the person pauses.
     ignoring: bool,
     silent_frames: usize,
     last_id: u64,
@@ -57,9 +43,7 @@ struct Utterance {
     frames: usize,
     voiced_frames: usize,
     opened: bool,
-    /// Silent since the last reported pause.
     paused: bool,
-    /// The silence that ends it, when its words tell that it is complete.
     enough: Option<usize>,
 }
 
@@ -81,7 +65,6 @@ impl Segmenter {
         self.patience = silence(patience);
     }
 
-    /// The utterance ends after this much silence, unless speech comes back.
     pub fn conclude(&mut self, id: UtteranceId, after: Duration) {
         if let Some(utterance) = &mut self.current
             && utterance.id == id
@@ -91,7 +74,6 @@ impl Segmenter {
         }
     }
 
-    /// Processes one frame and the probability that it contains speech.
     pub fn push(&mut self, frame: &[f32], probability: f32, now: Instant) -> Vec<SpeechEvent> {
         let threshold = if self.current.is_some() || self.ignoring {
             END_PROBABILITY
@@ -126,7 +108,6 @@ impl Segmenter {
         events
     }
 
-    /// Forgets everything, reporting the utterance that was cut.
     pub fn reset(&mut self) -> Option<SpeechEvent> {
         self.pre_roll.clear();
         self.ignoring = false;
@@ -136,7 +117,6 @@ impl Segmenter {
             .map(|utterance| SpeechEvent::Dropped { id: utterance.id })
     }
 
-    /// Treats what was said until now as complete, and forgets the rest.
     pub fn finish(&mut self) -> Vec<SpeechEvent> {
         let mut events = Vec::new();
         self.close(&mut events);
@@ -216,7 +196,6 @@ impl Segmenter {
         }
     }
 
-    /// Ends the current utterance.
     fn close(&mut self, events: &mut Vec<SpeechEvent>) {
         let Some(utterance) = self.current.take() else {
             return;
@@ -243,14 +222,12 @@ impl Segmenter {
     }
 }
 
-/// In frames. The pause must be noticed before the end.
 fn silence(duration: Duration) -> usize {
     let millis = usize::try_from(duration.as_millis()).unwrap_or(usize::MAX);
     let millis = millis.min(usize::MAX / SAMPLE_RATE as usize);
     frames(millis).max(PAUSE + 1)
 }
 
-/// The sample rate is a constant, so this always yields a clip.
 fn clip(samples: &[f32]) -> Option<AudioClip> {
     AudioClip::new(samples, SAMPLE_RATE).ok()
 }
@@ -263,7 +240,6 @@ mod tests {
         Segmenter::new(Duration::from_millis(700))
     }
 
-    /// Feeds alternating stretches of `(milliseconds, is speech)`.
     fn feed(segmenter: &mut Segmenter, stretches: &[(usize, bool)]) -> Vec<SpeechEvent> {
         let now = Instant::now();
         stretches
@@ -301,7 +277,6 @@ mod tests {
             unreachable!()
         };
         assert!(settled);
-        // Pre-roll, speech and the pause that ended it.
         let millis = clip.duration().as_millis();
         assert!((1650..1850).contains(&millis), "{millis}");
         assert_eq!(clip.samples()[0], 0.0);
@@ -346,7 +321,6 @@ mod tests {
     fn a_pause_followed_by_speech_is_not_the_end() {
         let mut segmenter = quick();
         feed(&mut segmenter, &[(3000, true), (400, false)]);
-        // Cut by its length, right after the person went on.
         let events = feed(&mut segmenter, &[(118_000, true)]);
         assert!(matches!(
             events[0],
@@ -383,11 +357,9 @@ mod tests {
             panic!("{:?}", kinds(&events));
         };
         assert!(settled);
-        // Most of the silence at the end is left out.
         let millis = clip.duration().as_millis();
         assert!((7900..8300).contains(&millis), "{millis}");
 
-        // A noise does not hold it for that long.
         let events = feed(&mut segmenter, &[(100, true), (800, false)]);
         assert_eq!(kinds(&events), ["started", "dropped"]);
     }
@@ -403,12 +375,10 @@ mod tests {
             ["opening", "finished"]
         );
 
-        // It was not over after all.
         let id = UtteranceId(2);
         feed(&mut segmenter, &[(1000, true), (300, false)]);
         segmenter.conclude(id, Duration::from_millis(450));
         feed(&mut segmenter, &[(1000, true)]);
-        // Too late to count.
         segmenter.conclude(id, Duration::from_millis(450));
         let events = feed(&mut segmenter, &[(1000, false)]);
         assert!(!kinds(&events).contains(&"finished"));

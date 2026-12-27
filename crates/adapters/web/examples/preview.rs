@@ -1,5 +1,3 @@
-//! The page with an invented assistant, to work on how it looks.
-
 use std::{error::Error, f32::consts::TAU, time::Duration};
 
 use daemon_domain::audio::AudioClip;

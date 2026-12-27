@@ -11,7 +11,6 @@ pub struct Transcript {
     pub language_confidence: f32,
 }
 
-/// The transcribed text is private, so it never shows up in logs.
 impl fmt::Debug for Transcript {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Transcript")
@@ -21,26 +20,18 @@ impl fmt::Debug for Transcript {
     }
 }
 
-/// Which of the transcription passes is being requested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SttPass {
-    /// Small model, only to look for the assistant's name.
     Wake,
-    /// Main model, also to look for the name, when other sounds cover it. Assumes
-    /// the default language, which cannot be told from a few unclear words.
     CarefulWake,
-    /// Main model, for the whole request.
     Full,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SttHint {
     pub pass: SttPass,
-    /// Assumed when the detection is not reliable enough.
     pub default_language: Language,
-    /// Lets the transcriber expect an unusual name.
     pub assistant_name: Option<String>,
-    /// Names that are likely to be said, separated by commas.
     pub vocabulary: Arc<str>,
 }
 

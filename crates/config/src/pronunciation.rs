@@ -7,10 +7,8 @@ use crate::{ConfigError, Problem, parse_table, read_file};
 
 const DEFAULT_PRONUNCIATIONS: &str = include_str!("../../../config/pronunciation.toml");
 
-/// Text is only normalized in Portuguese for now, so this is the only section.
 pub(crate) const SECTION: &str = "pt-BR";
 
-/// Reads the user's dictionary over the built-in one. A missing file is fine.
 pub fn load_pronunciations(path: &Path) -> Result<Pronunciations, ConfigError> {
     if path.exists() {
         parse_pronunciations(&read_file(path)?)
@@ -30,7 +28,6 @@ pub fn parse_pronunciations(text: &str) -> Result<Pronunciations, ConfigError> {
         .map_err(|error| ConfigError::Invalid(vec![Problem::new(SECTION, error.to_string())]))
 }
 
-/// Whether the voice would be able to say it.
 pub fn valid_pronunciation(term: &str, spoken: &str) -> bool {
     Pronunciations::new([(term.to_owned(), spoken.to_owned())]).is_ok()
 }
@@ -70,9 +67,9 @@ mod tests {
         let pronunciations =
             parse_pronunciations("[\"pt-BR\"]\nLinux = \"línuquis\"\nNova = \"nôva\"").unwrap();
         let text = Normalizer::new(pronunciations)
-            .normalize("Linux, Nova, Carlos")
+            .normalize("Linux, Nova, Docker")
             .unwrap();
-        assert_eq!(text.as_str(), "línuquis, nôva, Carlos");
+        assert_eq!(text.as_str(), "línuquis, nôva, dócker");
     }
 
     #[test]

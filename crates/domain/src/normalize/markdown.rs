@@ -4,7 +4,6 @@ use regex::Regex;
 
 use super::pattern;
 
-/// Removes Markdown syntax, keeping only the words meant to be read.
 pub(super) fn strip(raw: &str) -> String {
     static CODE_BLOCK: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)```.*?(?:```|$)"));
     static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r"!?\[([^\]]*)\]\([^)]*\)"));
@@ -20,7 +19,6 @@ pub(super) fn strip(raw: &str) -> String {
         .replace("~~", "")
 }
 
-/// Joins lines, giving headings and list items the pause they have on paper.
 fn join_lines(text: &str) -> String {
     static MARKER: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"^\s*(?:#{1,6}\s+|[-*+•]\s+(?:\[[ xX]\]\s+)?|\d{1,2}[.)]\s+)"));

@@ -1,5 +1,3 @@
-//! What the assistant keeps about the user, and the end of each conversation.
-
 use std::time::Duration;
 
 use daemon_domain::{
@@ -14,17 +12,12 @@ use tracing::{info, warn};
 use super::{Assistant, now};
 use crate::agent::remember::Keepsake;
 
-/// Space for memories in what the model gets with each request.
 const MAX_LETTERS: usize = 1_200;
-/// Read aloud at once; more than that is hard to follow.
 const MAX_TOLD: usize = 8;
-/// How well a memory must match what the user wants to forget.
 const ENOUGH: f64 = 0.6;
-/// Enough for the model to be loaded and to find what became outdated.
 const OUTDATED: Duration = Duration::from_secs(15);
 const SAVING: Duration = Duration::from_secs(10);
 
-/// An older conversation that is being continued.
 #[derive(Debug)]
 pub(super) struct Resumed {
     id: ConversationId,
@@ -43,8 +36,6 @@ impl Resumed {
 }
 
 impl Assistant {
-    /// What the model should know before answering. It goes next to the
-    /// request, so that the instructions stay the same between requests.
     pub(super) async fn context(&self, request: &str) -> Option<String> {
         let query = MemoryQuery {
             text: request.to_owned(),
@@ -82,15 +73,15 @@ impl Assistant {
     }
 
     pub(super) async fn remember(&mut self, what: String) {
-        let user = self.config.assistant.address_user_as.clone();
+        let called = self.config.assistant.vocative();
         let text = match self.keep(&what).await {
-            Ok(Kept::New) => format!("Certo, {user}. Vou lembrar."),
-            Ok(Kept::Known) => format!("Eu já sabia disso, {user}."),
+            Ok(Kept::New) => format!("Certo{called}. Vou lembrar."),
+            Ok(Kept::Known) => format!("Eu já sabia disso{called}."),
             Ok(Kept::InPlaceOf(old)) => {
-                format!("Certo, {user}. Vou lembrar, no lugar de \"{old}\".")
+                format!("Certo{called}. Vou lembrar, no lugar de \"{old}\".")
             }
             Err(MemoryError::ContainsSecret) => {
-                format!("Isso parece ter uma senha ou outro segredo, {user}, então não guardei.")
+                format!("Isso parece ter uma senha ou outro segredo{called}, então não guardei.")
             }
             Err(error) => self.memory_failed(&error),
         };
@@ -107,7 +98,6 @@ impl Assistant {
         let outdated = tokio::time::timeout(OUTDATED, self.agent.outdated(what, &known)).await;
         let replaces = match outdated {
             Ok(Ok(outdated)) => outdated,
-            // Keeping both is better than losing what was asked to be kept.
             _ => None,
         };
         let id = self
@@ -123,21 +113,20 @@ impl Assistant {
         Ok(old.map_or(Kept::New, |old| Kept::InPlaceOf(old.content)))
     }
 
-    /// The last thing kept or, if there is none, the last thing said.
     pub(super) async fn forget_last(&mut self) {
-        let user = self.config.assistant.address_user_as.clone();
+        let called = self.config.assistant.vocative();
         let text = match self.last_memory.take() {
             Some((id, content)) => self.forget(id, &content).await,
             None if self.history.forget_last() => {
-                format!("Pronto, {user}. Esqueci o que acabamos de falar.")
+                format!("Pronto{called}. Esqueci o que acabamos de falar.")
             }
-            None => format!("Não há nada recente para esquecer, {user}."),
+            None => format!("Não há nada recente para esquecer{called}."),
         };
         self.respond(&text).await;
     }
 
     pub(super) async fn forget_about(&mut self, what: &str) {
-        let user = self.config.assistant.address_user_as.clone();
+        let called = self.config.assistant.vocative();
         let text = match self.memory.permanent().await {
             Ok(known) => {
                 let mut found: Vec<_> = known
@@ -147,10 +136,9 @@ impl Assistant {
                     .collect();
                 found.sort_by(|(a, _), (b, _)| b.total_cmp(a));
                 match found.as_slice() {
-                    [] => format!("Não encontrei isso na memória, {user}."),
-                    // What is erased cannot be recovered, so there is no guessing.
+                    [] => format!("Não encontrei isso na memória{called}."),
                     [(first, a), (second, b), ..] if first == second => format!(
-                        "Encontrei mais de uma, {user}: \"{}\" e \"{}\". Diga qual devo esquecer.",
+                        "Encontrei mais de uma{called}: \"{}\" e \"{}\". Diga qual devo esquecer.",
                         a.content, b.content
                     ),
                     [(_, item), ..] => self.forget(item.id, &item.content).await,
@@ -165,20 +153,20 @@ impl Assistant {
         self.stop_saving().await;
         self.history.forget(content);
         self.last_memory.take_if(|(last, _)| *last == id);
-        let user = &self.config.assistant.address_user_as;
+        let called = self.config.assistant.vocative();
         match self.memory.forget(id).await {
             Ok(()) | Err(MemoryError::NotFound) => {
-                format!("Pronto, {user}. Esqueci: \"{content}\".")
+                format!("Pronto{called}. Esqueci: \"{content}\".")
             }
             Err(error) => self.memory_failed(&error),
         }
     }
 
     pub(super) async fn tell_memories(&mut self) {
-        let user = self.config.assistant.address_user_as.clone();
+        let called = self.config.assistant.vocative();
         let text = match self.memory.permanent().await {
             Ok(known) if known.is_empty() => {
-                format!("Ainda não guardei nada na memória, {user}.")
+                format!("Ainda não guardei nada na memória{called}.")
             }
             Ok(known) => {
                 let told: Vec<String> = known
@@ -191,7 +179,7 @@ impl Assistant {
                     1 => " Há mais uma, mais antiga.".to_owned(),
                     count => format!(" Há mais {count}, mais antigas."),
                 };
-                format!("Isto é o que me contou, {user}: {}.{rest}", told.join("; "))
+                format!("Isto é o que me contou{called}: {}.{rest}", told.join("; "))
             }
             Err(error) => self.memory_failed(&error),
         };
@@ -200,25 +188,24 @@ impl Assistant {
 
     fn memory_failed(&self, error: &MemoryError) -> String {
         warn!(%error, "the memory failed");
-        let user = &self.config.assistant.address_user_as;
-        format!("Não consegui acessar a memória, {user}. Os detalhes estão no registro.")
+        let called = self.config.assistant.vocative();
+        format!("Não consegui acessar a memória{called}. Os detalhes estão no registro.")
     }
 
     pub(super) async fn new_conversation(&mut self) {
         self.end_conversation();
-        let user = &self.config.assistant.address_user_as;
-        let text = format!("Certo, {user}. Conversa nova.");
+        let called = self.config.assistant.vocative();
+        let text = format!("Certo{called}. Conversa nova.");
         self.respond(&text).await;
     }
 
     pub(super) async fn resume_conversation(&mut self, about: &str) {
         self.end_conversation();
-        // It may be the one that just ended.
         self.finish_saving().await;
-        let user = self.config.assistant.address_user_as.clone();
+        let called = self.config.assistant.vocative();
         let text = match self.memory.find_conversation(about).await {
             Ok(Some(found)) => {
-                let text = format!("Retomando, {user}. {}", found.summary);
+                let text = format!("Retomando{called}. {}", found.summary);
                 let notes = self
                     .memory
                     .recall(MemoryQuery {
@@ -240,13 +227,12 @@ impl Assistant {
                 self.history.touch(now());
                 text
             }
-            Ok(None) => format!("Não encontrei uma conversa sobre isso, {user}."),
+            Ok(None) => format!("Não encontrei uma conversa sobre isso{called}."),
             Err(error) => self.memory_failed(&error),
         };
         self.respond(&text).await;
     }
 
-    /// Starts from scratch, and keeps in the background what is worth it.
     pub(super) fn end_conversation(&mut self) {
         let messages = self.history.take();
         let resumed = self.resumed.take();
@@ -278,7 +264,6 @@ impl Assistant {
         }));
     }
 
-    /// Waits for what is being saved.
     pub(super) async fn finish_saving(&mut self) {
         if let Some(saving) = self.saving.take()
             && tokio::time::timeout(SAVING, saving).await.is_err()
@@ -287,8 +272,6 @@ impl Assistant {
         }
     }
 
-    /// Gives up on what is being saved, or it could bring back what the user
-    /// wants forgotten.
     pub(super) async fn stop_saving(&mut self) {
         if let Some(saving) = self.saving.take() {
             saving.abort();
@@ -296,7 +279,6 @@ impl Assistant {
         }
     }
 
-    /// Everything about the current conversation leaves the memory too.
     pub(super) fn drop_conversation(&mut self) {
         self.history.take();
         self.resumed = None;

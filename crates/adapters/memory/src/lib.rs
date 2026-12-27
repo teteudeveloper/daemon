@@ -1,5 +1,3 @@
-//! Keeps memories and conversations in a database that only the user can read.
-
 use std::{
     fs, io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
@@ -38,8 +36,6 @@ const SCHEMA: &str = "
     CREATE INDEX memories_by_conversation ON memories (conversation_id);
 ";
 
-/// Opens the database at the first use. A damaged or missing file is then an
-/// error of that request, and does not keep the service from starting.
 #[derive(Debug, Clone)]
 pub struct SqliteMemory {
     path: PathBuf,
@@ -54,7 +50,6 @@ impl SqliteMemory {
         }
     }
 
-    /// Runs away from the asynchronous threads, since the disk may be slow.
     async fn run<T: Send + 'static>(
         &self,
         task: impl FnOnce(&Transaction<'_>) -> Result<T, MemoryError> + Send + 'static,
@@ -80,7 +75,6 @@ fn open(path: &Path) -> Result<Connection, MemoryError> {
     protect(path).map_err(|error| MemoryError::Storage(error.to_string()))?;
     let mut connection = Connection::open(path).map_err(failed)?;
     connection.busy_timeout(BUSY).map_err(failed)?;
-    // Erased text is overwritten, and there is no second file to keep a copy.
     connection
         .execute_batch(
             "PRAGMA journal_mode = DELETE;
@@ -108,7 +102,6 @@ fn open(path: &Path) -> Result<Connection, MemoryError> {
     Ok(connection)
 }
 
-/// The file exists with the right permissions before anything is written to it.
 fn protect(path: &Path) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         fs::DirBuilder::new()
@@ -121,14 +114,12 @@ fn protect(path: &Path) -> io::Result<()> {
         .create(true)
         .mode(0o600)
         .open(path)?
-        // In case it already existed.
         .set_permissions(fs::Permissions::from_mode(0o600))
 }
 
 fn failed(error: rusqlite::Error) -> MemoryError {
     match error.sqlite_error_code() {
         Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => MemoryError::Busy,
-        // Some messages quote the command, but never the values.
         _ => MemoryError::Storage(error.to_string()),
     }
 }
@@ -154,7 +145,6 @@ fn item(row: &Row<'_>) -> rusqlite::Result<MemoryItem> {
     })
 }
 
-/// Permanent memories, along with those of one conversation if given.
 fn memories(
     database: &Transaction<'_>,
     conversation: Option<ConversationId>,
@@ -184,7 +174,6 @@ impl MemoryStore for SqliteMemory {
     async fn recall(&self, query: MemoryQuery) -> Result<Vec<MemoryItem>, MemoryError> {
         self.run(move |database| {
             let mut found = memories(database, query.conversation)?;
-            // The sort is stable, so among equals the most recent comes first.
             found.sort_by(|a, b| {
                 relevance(&query.text, &b.content).total_cmp(&relevance(&query.text, &a.content))
             });
@@ -211,8 +200,6 @@ impl MemoryStore for SqliteMemory {
                 MemoryScope::Conversation(id) => Some(id.0),
             };
             if let Some(old) = item.replaces {
-                // Only within the same scope, or a conversation could erase
-                // what belongs to another.
                 let changed = database
                     .execute(
                         "UPDATE memories SET content = ?1, updated_at = ?2
@@ -283,7 +270,6 @@ impl MemoryStore for SqliteMemory {
             };
             let id = match record.id {
                 Some(id) if updated == 1 => id,
-                // New, or erased in the meantime.
                 _ => {
                     database
                         .execute(
@@ -295,7 +281,6 @@ impl MemoryStore for SqliteMemory {
                     ConversationId(database.last_insert_rowid())
                 }
             };
-            // The new notes already take the old ones into account.
             database
                 .execute("DELETE FROM memories WHERE conversation_id = ?1", [id.0])
                 .map_err(failed)?;
@@ -335,7 +320,6 @@ impl MemoryStore for SqliteMemory {
             let all: Vec<Conversation> = rows.collect::<Result<_, _>>().map_err(failed)?;
             let mut best: Option<(f64, Conversation)> = None;
             for conversation in all {
-                // The topic says more than the summary.
                 let score = relevance(&about, &conversation.topic)
                     .max(relevance(&about, &conversation.summary) * 0.9);
                 if score >= ENOUGH && best.as_ref().is_none_or(|(other, _)| score > *other) {

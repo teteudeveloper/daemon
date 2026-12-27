@@ -5,7 +5,6 @@ use regex::{Captures, Regex};
 use super::pattern;
 use crate::text::strip_accent;
 
-/// Replaces links and long paths with something short enough to listen to.
 pub(super) fn shorten_links_and_paths(text: &str) -> String {
     static URL: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"(?i)(\blink\s+)?(?:https?://|www\.)[^\s)>\]]*[^\s)>\].,;:!?]"));
@@ -25,7 +24,6 @@ pub(super) fn shorten_links_and_paths(text: &str) -> String {
     PATH.replace_all(&text, "$1$2").into_owned()
 }
 
-/// Expands abbreviations, file names, acronyms and symbols.
 pub(super) fn expand(text: &str) -> String {
     let text = expand_abbreviations(text);
     let text = expand_dots(&text);
@@ -48,7 +46,6 @@ fn expand_abbreviations(text: &str) -> String {
         ("vs.", "versus"),
         ("nº", "número"),
         ("n.º", "número"),
-        // The final mark stays, because "etc." usually ends the sentence.
         ("etc.", "etcétera."),
     ];
     static ABBREVIATION: LazyLock<Regex> = LazyLock::new(|| {
@@ -69,7 +66,6 @@ fn expand_abbreviations(text: &str) -> String {
         .into_owned()
 }
 
-/// Reads the dot in names such as "nota.pdf" and "google.com".
 fn expand_dots(text: &str) -> String {
     static DOTTED_NAME: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"[\p{L}\d_-]+(?:\.[a-z][a-z\d]*)+\b"));
@@ -106,7 +102,6 @@ fn expand_acronyms(text: &str) -> String {
         .into_owned()
 }
 
-/// Short acronyms are spelled; longer ones are read when they look like a word.
 fn is_read_as_word(acronym: &str) -> bool {
     const SHORT_WORDS: &[&str] = &[
         "RAM", "ROM", "PIX", "SUS", "PIN", "LED", "SIM", "OK", "EU", "DE", "DO", "DA", "EM", "NO",

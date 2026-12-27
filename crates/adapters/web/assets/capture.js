@@ -1,5 +1,3 @@
-// Hands the microphone over in pieces, without holding the audio thread.
-
 class Capture extends AudioWorkletProcessor {
   #piece = new Float32Array(1024);
   #filled = 0;

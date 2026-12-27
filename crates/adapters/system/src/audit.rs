@@ -13,12 +13,8 @@ use jiff::ZonedDateTime;
 use serde::Serialize;
 use serde_json::Value;
 
-/// Past this size, the record is set aside and a new one is started.
 const MAX_SIZE: u64 = 5 * 1024 * 1024;
 
-/// A record of every action, one JSON object per line.
-///
-/// Only the user can read it, and nothing that looks like a secret is written.
 #[derive(Debug, Clone)]
 pub struct AuditLog {
     path: PathBuf,
@@ -27,7 +23,6 @@ pub struct AuditLog {
 #[derive(Serialize)]
 struct Line<'a> {
     at: String,
-    /// Tells apart the actions of different runs, which restart the count.
     process: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<u64>,
@@ -58,7 +53,6 @@ impl AuditLog {
         let mut text = serde_json::to_vec(&line)?;
         text.push(b'\n');
         let mut file = self.open()?;
-        // A single write, so that a crash cannot mix two lines.
         file.write_all(&text)?;
         file.sync_data()
     }

@@ -2,7 +2,6 @@ use super::*;
 use crate::channels::{RemoteEvent, RemoteInput};
 
 impl Room {
-    /// Asks from another device, without waiting for the answer.
     async fn send_remote(&self, input: RemoteInput) -> mpsc::Receiver<RemoteEvent> {
         let (reply, events) = mpsc::channel(64);
         let request = RemoteRequest {
@@ -14,8 +13,6 @@ impl Room {
         events
     }
 
-    /// Writes from another device and returns everything it received, with only
-    /// a mark for the audio.
     async fn write(&self, text: &str) -> Vec<String> {
         let events = self.send_remote(RemoteInput::Text(text.to_owned())).await;
         collect(events).await
@@ -46,7 +43,6 @@ async fn the_answer_plays_where_it_was_asked() {
         "done None",
     ];
     assert_eq!(room.write("Daemon, conta uma piada").await, expected);
-    // The next one, said at the computer, is answered there.
     room.wait(1).await;
     assert_eq!(room.say("conta outra piada").await, ["Entendi."]);
     let modes = room.input.modes.lock().unwrap();
@@ -70,7 +66,6 @@ async fn risky_actions_are_confirmed_on_the_same_device() {
     let asked = room.write("desliga o computador").await;
     assert!(asked.last().unwrap().starts_with("done Some("), "{asked:?}");
     assert!(room.done().is_empty());
-    // A television near the computer does not answer for the user.
     room.say("confirmo").await;
     assert!(room.done().is_empty());
     let answered = room.write("confirmo").await;
@@ -110,7 +105,6 @@ async fn an_answer_can_be_given_up() {
     let received = collect(events).await;
     assert_eq!(received, ["heard conta uma piada", "silence", "done None"]);
     *room.model.delay.lock().unwrap() = Duration::ZERO;
-    // Whoever cut in was only completing it.
     assert_eq!(
         room.write("de papagaio").await[0],
         "heard conta uma piada de papagaio"

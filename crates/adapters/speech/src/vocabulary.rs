@@ -1,4 +1,3 @@
-/// Token of each phoneme, from the `vocab` table of the official Kokoro-82M configuration.
 pub(crate) fn token(phoneme: char) -> Option<i64> {
     Some(match phoneme {
         ';' => 1,

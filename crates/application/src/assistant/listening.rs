@@ -23,14 +23,9 @@ use super::{
     now,
 };
 
-/// The main model confirms the name with more tolerance than the first check,
-/// since it may spell an unusual name differently.
 const SECOND_LOOK_TOLERANCE: f64 = 0.1;
-/// Transcribing a long speech again at each pause is a waste.
 const LONG_SPEECH: Duration = Duration::from_secs(12);
 const DRAFT_DELAY: Duration = Duration::from_millis(400);
-/// How long the model can be trusted to still be loaded after its last use.
-/// Shorter than the time the server keeps it.
 const MODEL_STAYS: Duration = Duration::from_secs(25 * 60);
 
 impl Assistant {
@@ -81,7 +76,6 @@ impl Assistant {
         }
     }
 
-    /// Decides whether the speech in progress is meant for the assistant.
     pub(super) async fn on_opening(&mut self, id: UtteranceId, clip: AudioClip, settled: bool) {
         let Some(heard) = self.heard.as_ref().filter(|heard| heard.id == id) else {
             return;
@@ -96,8 +90,6 @@ impl Assistant {
         }
     }
 
-    /// Gets ahead with the transcription, in case the person has finished.
-    /// Nothing is rejected yet, since the name may come after the pause.
     pub(super) async fn on_pause(&mut self, id: UtteranceId, clip: AudioClip) {
         let Some(heard) = self.heard.as_ref().filter(|heard| heard.id == id) else {
             return;
@@ -110,12 +102,9 @@ impl Assistant {
         }
     }
 
-    /// Transcribes what was said until a pause and, from the words, tells the
-    /// microphone how long to wait for more.
     pub(super) fn draft(&self, id: UtteranceId, clip: AudioClip) -> Draft {
         let (stt, hint) = (Arc::clone(&self.stt), self.hint(SttPass::Full));
         let conclude = self.capture.conclusion(id);
-        // Most pauses of a long speech are not the end.
         let is_long = clip.duration() > LONG_SPEECH;
         Draft(tokio::spawn(async move {
             if is_long {
@@ -141,7 +130,6 @@ impl Assistant {
             }
             if self.state == AssistantState::Idle {
                 self.enter(AssistantState::Listening);
-                // While the person is still talking, so it costs no waiting.
                 if self
                     .model_used
                     .is_none_or(|last| now() >= last + MODEL_STAYS)
@@ -185,8 +173,6 @@ impl Assistant {
             self.enter(AssistantState::Transcribing);
         }
         let (request, was_named) = self.understand(clip, draft).await;
-        // Without the name, a leftover of its own voice would become a request,
-        // and it would talk to itself.
         let saying = self.voice.saying();
         let itself = self.is_open()
             && !was_named
@@ -218,7 +204,6 @@ impl Assistant {
                     self.on_request(&request).await;
                 }
             }
-            // The first model heard the name, but the better one did not.
             _ if !was_named => {
                 debug!("the name was not confirmed");
                 self.enter(AssistantState::Idle);
@@ -230,8 +215,6 @@ impl Assistant {
         }
     }
 
-    /// What was said to stop the assistant from speaking. The name was already
-    /// heard, but both voices overlapped, so the words may not be reliable.
     pub(super) async fn on_interruption(&mut self, clip: AudioClip, draft: Option<Draft>) {
         self.enter(AssistantState::Transcribing);
         self.unnamed_requests = 0;
@@ -241,7 +224,6 @@ impl Assistant {
         if let Some(unanswered) = self.unanswered.take()
             && control.is_none()
         {
-            // The person was not done, or only reacted to the silence.
             let whole = if is_meant {
                 format!("{unanswered} {request}")
             } else {
@@ -253,12 +235,10 @@ impl Assistant {
         } else if self.is_open() || was_named || control == Some(Control::Stop) {
             self.on_request(&request).await;
         } else {
-            // It already did the most important, which was to be quiet.
             self.on_request("").await;
         }
     }
 
-    /// The request, without the name, and whether the name was said.
     pub(super) async fn understand(
         &mut self,
         clip: AudioClip,
@@ -274,7 +254,6 @@ impl Assistant {
         info!(waited = ?(now() - started), "request transcribed");
         let text = match transcript {
             Ok(transcript) => {
-                // Languages without a voice are answered in Portuguese.
                 self.language = if self.voice.speaks(&transcript.language) {
                     transcript.language
                 } else {
@@ -291,7 +270,6 @@ impl Assistant {
         self.unnamed(text)
     }
 
-    /// Takes the name out of a request, and tells whether it was there.
     pub(super) fn unnamed(&self, text: String) -> (String, bool) {
         let named = second_look(&self.config, &self.matcher).find(&text);
         let was_named = named.is_some();
@@ -315,7 +293,6 @@ pub fn matcher(config: &Config) -> WakeMatcher {
     )
 }
 
-/// The tolerance used on what the main model understood.
 pub fn second_look(config: &Config, matcher: &WakeMatcher) -> WakeMatcher {
     matcher.with_threshold(config.wake.similarity_threshold - SECOND_LOOK_TOLERANCE)
 }

@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Works around a bug in the whisper.cpp bundled with whisper-rs-sys 0.15.0: some
-# shaders declare the same rounding mode twice, and recent versions of glslc
-# refuse that. Those shaders are preprocessed and the repeated line is dropped;
-# everything else goes straight to the real compiler.
-#
-# Remove this directory and .cargo/config.toml when the library is fixed.
 set -euo pipefail
 
 if [[ " $* " != *" -DRTE16=1 "* ]]; then

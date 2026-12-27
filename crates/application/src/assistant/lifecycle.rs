@@ -11,16 +11,14 @@ impl Assistant {
         let muted = self.capture.is_muted();
         match command {
             ControlCommand::Mute | ControlCommand::Toggle if !muted => self.capture.mute(),
-            // The eyes open, which says enough.
             ControlCommand::Unmute | ControlCommand::Toggle if muted => self.unmute(),
             ControlCommand::Quit => self.quitting = true,
-            // Someone just opened the application.
             ControlCommand::Greet => {
                 if muted {
                     self.unmute();
                 }
                 if self.pending.is_none() {
-                    let text = format!("Olá, {}.", self.title());
+                    let text = format!("Olá{}.", self.title());
                     self.respond(&text).await;
                 }
             }
@@ -36,8 +34,6 @@ impl Assistant {
         }
     }
 
-    /// With the microphone off and nothing left to answer, there is only
-    /// waiting for it to come back.
     pub(super) fn settle(&mut self) {
         if self.capture.is_muted() && self.heard.is_none() && self.pending.is_none() {
             self.enter(AssistantState::Muted);
@@ -55,17 +51,15 @@ impl Assistant {
             self.record_answer(&awaiting, Stage::Expired);
             info!("confirmation expired");
             self.forsake(&awaiting, "the user did not confirm it in time");
-            // The device shows it, and here there may be nobody.
             if std::mem::take(&mut self.is_remote) {
                 return;
             }
-            let user = &self.config.assistant.address_user_as;
-            let text = format!("Não ouvi a confirmação, {user}. Cancelei.");
+            let called = self.config.assistant.vocative();
+            let text = format!("Não ouvi a confirmação{called}. Cancelei.");
             self.say(&text).await;
         }
     }
 
-    /// Keeps the current conversation before the service ends.
     pub async fn finish(&mut self) {
         self.end_conversation();
         self.finish_saving().await;

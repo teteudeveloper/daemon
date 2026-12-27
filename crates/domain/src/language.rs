@@ -1,18 +1,15 @@
 use std::{fmt, time::Duration};
 
-/// Languages the assistant can answer in, plus any other one it may only understand.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Language {
     Portuguese,
     English,
     Spanish,
     Italian,
-    /// Understood by the transcriber, but without a voice of its own.
     Other(String),
 }
 
 impl Language {
-    /// Accepts tags such as `pt-BR`, `pt_BR` or `pt`; only the primary subtag matters.
     pub fn from_tag(tag: &str) -> Self {
         let primary = tag
             .split(['-', '_'])
@@ -49,14 +46,11 @@ impl fmt::Display for Language {
     }
 }
 
-/// Too little speech to tell the language apart. Detecting it is as slow as the
-/// transcription itself, so it can be skipped.
 pub fn is_short(speech: Duration) -> bool {
     const MIN_SPEECH: Duration = Duration::from_secs(2);
     speech < MIN_SPEECH
 }
 
-/// Short phrases and uncertain detections fall back to the default language.
 pub fn choose_language(
     detected: Language,
     confidence: f32,

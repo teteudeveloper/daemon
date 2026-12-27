@@ -1,6 +1,3 @@
-//! Leads the model from a request to an answer. It decides which tool calls are
-//! acceptable, but whoever uses it is the one to run them.
-
 mod claims;
 pub mod history;
 pub mod prompt;
@@ -21,12 +18,9 @@ use tokio::sync::mpsc;
 
 use self::{remember::Keepsake, sentences::Sentences};
 
-/// The model may correct invalid arguments this many times.
 const CORRECTIONS: u32 = 1;
-/// Told to the model when it hides that something went wrong.
 const FAILURE_NOTICE: &str = "(Aviso do sistema: uma das ferramentas falhou, e isso ainda não foi \
                               dito. Diga em uma frase o que não deu certo.)";
-/// Told to the model when it speaks of an action it did not take.
 const NOTICE: &str = "(Aviso do sistema: nada foi feito ainda, porque nenhuma ferramenta foi \
                       chamada para isso. Chame agora a ferramenta que falta. Se nenhuma serve, \
                       diga que não consegue fazer.)";
@@ -46,26 +40,20 @@ impl std::fmt::Debug for Agent {
     }
 }
 
-/// One request, from what was asked to the final answer.
 #[derive(Debug)]
 pub struct Turn {
     messages: Vec<ChatMessage>,
     calls: VecDeque<ToolCall>,
     called: u64,
     mistakes: u32,
-    /// Tools that did what they were asked to.
     performed: Vec<String>,
-    /// Tools whose last call went wrong.
     failing: Vec<String>,
     ordered: bool,
-    /// The model must be told that it did nothing. It happens only once.
     notice: bool,
     notified: bool,
-    /// The model has read what strangers wrote.
     exposed: bool,
 }
 
-/// Tools that bring what strangers wrote.
 const ONLINE: &[&str] = &["web_search", "weather"];
 
 impl Turn {
@@ -84,7 +72,6 @@ impl Turn {
         }
     }
 
-    /// What the user asked.
     pub fn request(&self) -> &str {
         match self.messages.first() {
             Some(ChatMessage::User(request)) => request,
@@ -92,12 +79,10 @@ impl Turn {
         }
     }
 
-    /// Nothing was done about it yet.
     pub fn is_untouched(&self) -> bool {
         self.messages.len() == 1 && self.calls.is_empty()
     }
 
-    /// A request that fixed rules already translated into a call.
     pub fn with_call(request: &str, call: ToolCall) -> Self {
         let mut turn = Self::new(request);
         turn.messages.push(ChatMessage::Assistant {
@@ -125,7 +110,6 @@ impl Turn {
         });
     }
 
-    /// The whole exchange, with the last thing that was said.
     pub fn close(mut self, said: &str) -> Vec<ChatMessage> {
         if !said.is_empty() {
             self.messages.push(answer(said));
@@ -133,7 +117,6 @@ impl Turn {
         self.into_messages()
     }
 
-    /// Pages are long and not to be trusted, so only the answer is remembered.
     pub fn into_messages(mut self) -> Vec<ChatMessage> {
         for message in &mut self.messages {
             if let ChatMessage::ToolResult { tool, data } = message
@@ -155,22 +138,16 @@ fn answer(text: &str) -> ChatMessage {
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
-    /// A valid call. Report its result to the turn before going on.
     Call(ToolCall),
-    /// There is nothing to run: the model has to continue.
     Think,
-    /// The model insists on calls that make no sense.
     Confused,
     TooManyCalls,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
-    /// The answer is complete.
     Answered,
-    /// There is more to do, starting with [`Agent::next`].
     Continue,
-    /// It only claims to have done something, even after being told.
     Unfounded,
 }
 
@@ -202,7 +179,6 @@ impl Agent {
         }
     }
 
-    /// Asks for an answer in JSON, without tools.
     async fn structured(
         &self,
         instructions: &str,
@@ -228,13 +204,10 @@ impl Agent {
                 ModelEvent::Failed(reason) => return Err(ModelError::InvalidResponse(reason)),
             }
         }
-        // The details of the error could quote the answer, which is private.
         serde_json::from_str(&answer)
             .map_err(|_| ModelError::InvalidResponse("JSON inválido".to_owned()))
     }
 
-    /// What is worth keeping of a conversation that ended. `before` is the
-    /// summary of an older conversation that this one continued.
     pub async fn summarize(
         &self,
         messages: &[ChatMessage],
@@ -253,7 +226,6 @@ impl Agent {
         Ok(remember::validate(proposal, messages))
     }
 
-    /// The memory that a new fact makes outdated, if any.
     pub async fn outdated(
         &self,
         fact: &str,
@@ -275,7 +247,6 @@ impl Agent {
         Ok(remember::chosen(&answer, &candidates))
     }
 
-    /// Takes the next call the model asked for, if it is acceptable.
     pub fn next(&self, turn: &mut Turn) -> Step {
         while let Some(call) = turn.calls.pop_front() {
             turn.called += 1;
@@ -283,8 +254,6 @@ impl Agent {
                 return Step::TooManyCalls;
             }
             let problem = match self.tools.iter().find(|spec| spec.name == call.tool) {
-                // A page could ask for anything. Only the user's own order counts,
-                // and nothing goes back to the internet.
                 Some(_)
                     if turn.exposed && (!turn.ordered || ONLINE.contains(&call.tool.as_str())) =>
                 {
@@ -305,8 +274,6 @@ impl Agent {
         Step::Think
     }
 
-    /// Lets the model speak or ask for tools. Sentences go out one by one, and
-    /// those about an action that did not happen are held back.
     pub async fn think(
         &self,
         system: String,
@@ -335,7 +302,6 @@ impl Agent {
         let mut said = Vec::new();
         let mut calls = Vec::new();
         let mut unfounded = false;
-        // An answer that may hide a failure is only spoken after it is complete.
         let mut hides_failure = !turn.failing.is_empty();
         let mut failure = None;
         loop {
@@ -356,7 +322,6 @@ impl Agent {
                 }
             };
             for sentence in complete {
-                // What follows an unfounded sentence usually depends on it.
                 unfounded |= claims::is_unfounded(&sentence, &turn.performed, turn.ordered);
                 if unfounded {
                     break;
@@ -368,7 +333,6 @@ impl Agent {
                         let _ = speak.send(sentence.clone()).await;
                     }
                 } else if !hides_failure {
-                    // If the voice failed, whoever is listening already knows.
                     let _ = speak.send(sentence).await;
                 }
             }

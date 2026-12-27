@@ -1,4 +1,3 @@
-/// Reads a percentage already folded, in digits or in words.
 pub fn percent(text: &str) -> Option<u32> {
     let text = text.trim_end_matches("por cento").trim();
     if let Ok(number) = text.parse() {

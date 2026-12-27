@@ -1,9 +1,5 @@
-//! Checks what the model wrote against what a tool accepts.
-
 use serde_json::Value;
 
-/// Covers the part of JSON Schema that the tools use. The error is written for
-/// the model, which gets a chance to correct itself.
 pub fn check(schema: &Value, args: &Value) -> Result<(), String> {
     let Some(fields) = args.as_object() else {
         return Err("the arguments must be an object".to_owned());

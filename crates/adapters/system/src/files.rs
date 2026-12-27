@@ -1,5 +1,3 @@
-//! Finding, opening and moving the user's files.
-
 mod boundaries;
 mod search;
 
@@ -29,18 +27,15 @@ use crate::{
     texts, unverified, verified,
 };
 
-/// Opening one of these may run a program instead of showing a document.
 const RUNNABLE: &[&str] = &[
     "appimage", "bash", "bat", "com", "desktop", "exe", "fish", "jar", "js", "msi", "pl", "ps1",
     "py", "rb", "run", "scr", "sh", "url", "vbs", "zsh",
 ];
 
-/// One exact item, which must still be the same when the action runs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
     path: PathBuf,
-    /// Device and number, so that another file put in its place is not touched.
     identity: String,
 }
 
@@ -50,7 +45,6 @@ impl Item {
         Ok(Self { path, identity })
     }
 
-    /// Fails if the item changed, or if it is no longer within the boundaries.
     fn check(&self, boundaries: &Boundaries) -> Result<(), ToolError> {
         if !boundaries.permits(&self.path) {
             return Err(forbidden());
@@ -81,7 +75,6 @@ fn forbidden() -> ToolError {
     ToolError::Refused("esse item está fora das pastas permitidas".to_owned())
 }
 
-/// How an item is mentioned aloud, such as "a pasta Projetos".
 fn spoken(path: &Path) -> String {
     let kind = if path.is_dir() {
         "a pasta"
@@ -97,7 +90,6 @@ fn name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Same as [`spoken`], with the folder it is in.
 fn located(path: &Path, boundaries: &Boundaries) -> String {
     let place = match path.parent() {
         Some(parent) if boundaries.is_root(parent) => "na sua pasta pessoal".to_owned(),
@@ -107,7 +99,6 @@ fn located(path: &Path, boundaries: &Boundaries) -> String {
     format!("{}, {place},", spoken(path))
 }
 
-/// Searching reads many folders, so it stays out of the asynchronous threads.
 async fn find(boundaries: &Boundaries, query: &str, kind: Kind) -> Result<Vec<Match>, ToolError> {
     let (boundaries, query) = (boundaries.clone(), query.to_owned());
     tokio::task::spawn_blocking(move || search(&boundaries, &query, kind))
@@ -119,13 +110,11 @@ fn not_found(query: &str) -> ToolError {
     ToolError::Refused(format!("não encontrei {}", query.trim()))
 }
 
-/// The best match. Among equals, the most recent one.
 async fn best(boundaries: &Boundaries, query: &str, kind: Kind) -> Result<Item, ToolError> {
     let found = find(boundaries, query, kind).await?.into_iter().next();
     Item::new(found.ok_or_else(|| not_found(query))?.path)
 }
 
-/// The only match. Guessing is not acceptable when something will change.
 async fn only(boundaries: &Boundaries, query: &str) -> Result<Item, ToolError> {
     let found = find(boundaries, query, Kind::Any).await?;
     let first = found.first().ok_or_else(|| not_found(query))?;
@@ -175,7 +164,6 @@ fn query_parameters() -> Value {
     })
 }
 
-/// Tells where a file is.
 #[derive(Debug, Clone)]
 pub struct FindFile {
     pub boundaries: Boundaries,
@@ -225,7 +213,6 @@ impl Tool for FindFile {
     }
 }
 
-/// Opens a file or folder with the application the user prefers.
 #[derive(Debug, Clone)]
 pub struct OpenFile {
     pub boundaries: Boundaries,
@@ -241,7 +228,6 @@ fn may_run(path: &Path) -> bool {
         .extension()
         .map(|extension| extension.to_string_lossy().to_lowercase());
     let known = extension.is_some_and(|extension| RUNNABLE.contains(&extension.as_str()));
-    // When its permissions cannot be read, it is better to ask.
     let executable = fs::metadata(path).map_or(true, |data| {
         data.is_file() && data.permissions().mode() & 0o111 != 0
     });
@@ -306,7 +292,6 @@ impl Tool for OpenFile {
     }
 }
 
-/// Moves an item to the trash, from where it can be restored.
 #[derive(Debug, Clone)]
 pub struct TrashFile {
     pub boundaries: Boundaries,
@@ -362,7 +347,6 @@ impl Tool for TrashFile {
         item.check(&self.boundaries)?;
         let described = spoken(&item.path);
         let path = item.path.to_string_lossy();
-        // It fails when there is no trash, and never deletes for good.
         self.runner.run("gio", &["trash", "--", &path]).await?;
         Ok(if fs::symlink_metadata(&item.path).is_err() {
             verified(format!("Movi {described} para a lixeira."))
@@ -375,7 +359,6 @@ impl Tool for TrashFile {
     }
 }
 
-/// Where an item is, and where it will be.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Relocation {
@@ -404,7 +387,6 @@ impl Relocation {
         {
             return Err(forbidden());
         }
-        // The system itself refuses to replace something at the destination.
         let result = renameat_with(CWD, &self.from.path, CWD, &self.to, RenameFlags::NOREPLACE);
         match result {
             Ok(()) => Ok(()),
@@ -438,7 +420,6 @@ fn assess_relocation(args: &Value) -> Risk {
     )
 }
 
-/// Moves an item to another folder.
 #[derive(Debug, Clone)]
 pub struct MoveFile {
     pub boundaries: Boundaries,
@@ -510,7 +491,6 @@ impl Tool for MoveFile {
     }
 }
 
-/// Gives an item another name, in the same folder.
 #[derive(Debug, Clone)]
 pub struct RenameFile {
     pub boundaries: Boundaries,
@@ -527,7 +507,6 @@ struct RenameArgs {
     name: String,
 }
 
-/// The new name, keeping the type of the file when it was not mentioned.
 fn new_name(path: &Path, wanted: &str) -> Result<String, ToolError> {
     let wanted = wanted.trim();
     let bad = wanted.is_empty()
@@ -594,7 +573,6 @@ impl Tool for RenameFile {
     }
 }
 
-/// Runs a script of the user, or starts a program that is not installed.
 #[derive(Debug, Clone)]
 pub struct RunFile {
     pub boundaries: Boundaries,
@@ -604,7 +582,6 @@ pub struct RunFile {
 impl RunFile {
     pub const NAME: &'static str = daemon_domain::tool_names::RUN_FILE;
 
-    /// What is known to be harmful is not executed, even within a script.
     fn refusal(&self, path: &Path) -> Option<String> {
         if interpreter(path).is_none() && !may_run(path) {
             return Some(format!("{} não é um programa", spoken(path)));
@@ -628,7 +605,6 @@ impl Tool for RunFile {
 
     async fn resolve(&self, args: Value) -> Result<Value, ToolError> {
         let Query { query, .. } = parse(&args)?;
-        // What it is, and not how it is called.
         let name = ["script ", "programa ", "arquivo "]
             .iter()
             .find_map(|kind| query.trim().strip_prefix(kind))

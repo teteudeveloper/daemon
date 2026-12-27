@@ -7,18 +7,14 @@ StartLimitIntervalSec=120
 StartLimitBurst=5
 
 [Service]
-# Ready once the voice models are loaded.
 Type=notify
 ExecStart=%h/.local/bin/daemond run
 Restart=on-failure
 RestartSec=2
 TimeoutStartSec=120
-# Enough to summarize the last conversation.
 TimeoutStopSec=20
 KillMode=mixed
 UMask=0077
-# NoNewPrivileges cannot be used: the system could not ask for the password
-# when installing packages.
 
 [Install]
 WantedBy=graphical-session.target

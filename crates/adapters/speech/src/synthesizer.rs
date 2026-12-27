@@ -1,6 +1,3 @@
-//! What every voice engine has in common: a thread of its own, away from the
-//! async runtime, which keeps the model loaded.
-
 use std::{fmt::Display, path::Path};
 
 use daemon_domain::{
@@ -13,7 +10,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::worker::Worker;
 
-/// Sentences waiting for synthesis; more than this only wastes work if cancelled.
 const QUEUE: usize = 4;
 
 pub(crate) trait Synthesize {
@@ -33,7 +29,6 @@ struct Request {
 }
 
 impl Synthesizer {
-    /// Returns when the engine is loaded.
     pub async fn start<E: Synthesize>(
         name: &'static str,
         load: impl FnOnce() -> Result<E, TtsError> + Send + 'static,
@@ -46,7 +41,6 @@ impl Synthesizer {
                 }
             }
             Err(error) => {
-                // Nobody is waiting if the caller gave up loading.
                 let _ = ready.send(Err(error));
             }
         })
@@ -73,7 +67,6 @@ impl Synthesizer {
 
 fn serve(mut engine: impl Synthesize, mut queue: mpsc::Receiver<Request>) {
     while let Some(request) = queue.blocking_recv() {
-        // Speech that was interrupted no longer needs to be synthesized.
         if request.reply.is_closed() {
             continue;
         }
@@ -89,7 +82,6 @@ pub(crate) fn open(
 ) -> ort::Result<Session> {
     Session::builder(environment)?
         .with_intra_threads(threads)?
-        // Idle threads would otherwise spin and burn CPU between sentences.
         .with_config_entry("session.intra_op.allow_spinning", "0")?
         .commit_from_file(model)
 }

@@ -1,6 +1,3 @@
-//! How the service fits in the user's session: the state it shows, the warning
-//! that it is ready, and being opened as an application.
-
 use std::{
     env, fs,
     io::{self, Write},
@@ -24,7 +21,6 @@ use crate::control;
 
 const UNIT: &str = "daemond.service";
 
-/// Tells systemd that the service is ready. Outside of it, does nothing.
 pub fn ready() {
     let Some(path) = env::var_os("NOTIFY_SOCKET") else {
         return;
@@ -42,9 +38,6 @@ pub fn ready() {
     }
 }
 
-/// What the icon of the application does: starts the service if necessary, and
-/// makes it say that it is listening. There is no window to show problems, so
-/// they go to a notification.
 pub fn open() -> Result<()> {
     let result = try_open();
     if let Err(error) = &result {
@@ -58,16 +51,13 @@ fn try_open() -> Result<()> {
     if daemon_ipc::send(&socket, ControlCommand::Greet).is_ok() {
         return Ok(());
     }
-    // After repeated failures, systemd refuses to start it without this.
     let _ = systemctl(&["reset-failed", UNIT]);
-    // Returns when the service is ready.
     if !systemctl(&["start", UNIT])? {
         bail!("o serviço não iniciou; veja `journalctl --user -u {UNIT}`");
     }
     daemon_ipc::send(&socket, ControlCommand::Greet).context("o serviço não respondeu")
 }
 
-/// Shows on the screen how to connect another device.
 pub fn connect(paths: &XdgPaths) -> Result<()> {
     let result = try_connect(paths);
     if let Err(error) = &result {
@@ -85,7 +75,6 @@ async fn try_connect(paths: &XdgPaths) -> Result<()> {
         invitation.spoken_code()
     );
     let page = paths.runtime_dir().join("connect.html");
-    // Only the user can read the code.
     let _ = fs::remove_file(&page);
     fs::OpenOptions::new()
         .write(true)
@@ -93,7 +82,6 @@ async fn try_connect(paths: &XdgPaths) -> Result<()> {
         .mode(0o600)
         .open(&page)?
         .write_all(invitation.page().as_bytes())?;
-    // Without a browser here, the terminal is enough.
     let _ = Command::new("xdg-open")
         .arg(&page)
         .stdout(Stdio::null())
@@ -113,7 +101,6 @@ fn systemctl(args: &[&str]) -> Result<bool> {
 }
 
 fn tell(text: &str) {
-    // Not every desktop has it, and the error also goes to the terminal.
     let _ = Command::new("notify-send")
         .args(["--app-name=Daemon", "--icon=daemon", "Daemon", text])
         .stderr(Stdio::null())

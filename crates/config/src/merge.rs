@@ -2,11 +2,8 @@ use toml::{Table, Value};
 
 use crate::Problem;
 
-/// The only table whose keys are chosen by the user.
 const OPEN_TABLE: &str = "tts.voices";
 
-/// Layers the user's table over the defaults, using them as the reference for
-/// which fields exist and what type each one has.
 pub(crate) fn layer(defaults: Table, user: Table) -> Result<Table, Vec<Problem>> {
     let mut merged = defaults;
     let mut problems = Vec::new();
@@ -44,7 +41,6 @@ fn layer_table(base: &mut Table, user: Table, prefix: &str, problems: &mut Vec<P
     }
 }
 
-/// Writing `speed = 1` is as valid as `speed = 1.0`.
 fn widen(default: &Value, value: Value) -> Value {
     match (default, value) {
         (Value::Float(_), Value::Integer(number)) => Value::Float(number as f64),
@@ -59,7 +55,6 @@ fn mismatch(default: &Value, value: &Value) -> Option<&'static str> {
         | (Value::Float(_), Value::Float(_) | Value::Integer(_))
         | (Value::Boolean(_), Value::Boolean(_))
         | (Value::String(_), Value::String(_)) => None,
-        // Every list in the configuration holds text.
         (Value::Array(_), Value::Array(items)) if items.iter().all(Value::is_str) => None,
         (Value::Integer(_), _) => Some("deveria ser um número inteiro"),
         (Value::Float(_), _) => Some("deveria ser um número"),

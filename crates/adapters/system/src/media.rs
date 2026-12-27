@@ -13,14 +13,12 @@ use zbus::{Connection, OwnedVariant, Proxy, fdo::DBusProxy, proxy::CacheProperti
 use crate::{choice, invalid, parse, unverified, verified};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
-/// Repeats what the other players say.
 const RELAY: &str = "org.mpris.MediaPlayer2.playerctld";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PATIENCE: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(150);
 
-/// Controls whatever is playing, through MPRIS.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Media;
 
@@ -69,7 +67,6 @@ impl<'a> Player<'a> {
             .destination(name)
             .path(PATH)
             .interface(PLAYER)
-            // Some players announce changes late or never.
             .cache_properties(CacheProperties::No)
             .build()
             .await
@@ -158,7 +155,6 @@ impl Track {
     }
 }
 
-/// What is playing comes first; pausing makes sense for nothing else.
 fn choose(players: &[(String, Status)], action: Action) -> Option<&str> {
     let with = |wanted: Status| {
         players
@@ -214,7 +210,6 @@ impl Tool for Media {
             if !name.starts_with(PREFIX) || name == RELAY {
                 continue;
             }
-            // One broken player must not hide the others.
             let status = match Player::new(&connection, &name).await {
                 Ok(player) => player.status().await,
                 Err(error) => Err(error),

@@ -20,18 +20,13 @@ use crate::agent::{
 
 use super::{Assistant, Attempt, Request, interruption::Ears, note, now};
 
-/// Sentences written ahead of the one being synthesized.
 const SENTENCES: usize = 16;
-/// For each time the model is consulted, including loading it.
 const MODEL_TIMEOUT: Duration = Duration::from_secs(60);
-/// How the model offers more help at the end of an answer.
 const OFFERS: &[&str] = &["se quiser", "se precisar", "posso ajudar"];
 
 impl Assistant {
-    /// Alternates between the model and the tools until there is an answer.
     pub(super) async fn converse(&mut self, mut turn: Turn) {
         self.capture.set_mode(InputMode::Overhearing);
-        // Said if the model fails after something was already done.
         let mut done = String::new();
         let trouble = loop {
             self.enter(AssistantState::Thinking);
@@ -53,7 +48,6 @@ impl Assistant {
                     }
                 },
                 Step::Think => match self.think(&mut turn).await {
-                    // Nobody heard an answer, so what comes next completes it.
                     Ok(None) if turn.is_untouched() && self.voice.saying().is_empty() => {
                         self.unanswered = Some(turn.request().to_owned());
                         return;
@@ -110,8 +104,6 @@ impl Assistant {
         self.respond(&text).await;
     }
 
-    /// Consults the model, speaking its answer while it is still being written.
-    /// Returns nothing if it was interrupted.
     pub(super) async fn think(&mut self, turn: &mut Turn) -> Result<Option<Progress>, ModelError> {
         let started = now();
         let system = self.instructions();
@@ -137,8 +129,6 @@ impl Assistant {
         let relay = async move {
             let mut answered = false;
             while let Some(sentence) = sentences.recv().await {
-                // The model sometimes leaves the title alone, after the answer,
-                // or offers more help, which only makes it longer.
                 let folded = fold(&sentence);
                 let offers = answered && OFFERS.iter().any(|offer| folded.starts_with(offer));
                 if folded == title || offers {
@@ -198,8 +188,6 @@ impl Assistant {
         })
     }
 
-    /// Loads the model in the background. Failing is not a problem yet: whoever
-    /// needs it will find out.
     pub(super) fn prepare_model(&mut self) {
         self.model_used = Some(now());
         let (agent, system) = (Arc::clone(&self.agent), self.instructions());

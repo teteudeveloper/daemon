@@ -47,11 +47,8 @@ input {
 }
 input::placeholder { color: var(--dim); }
 
-/* Talking */
 #orb { flex: 1 1 0; min-height: 130px; width: 100%; position: relative; border-radius: 28px; }
-/* Out of the flow, or its own size would keep the button from shrinking. */
 #orb canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* Without 3D, a ring is still something to touch. */
 #orb.plain::after {
   content: ""; position: absolute; inset: 0; margin: auto;
   width: 180px; height: 180px; border-radius: 50%; border: 2px solid var(--text);
@@ -87,7 +84,6 @@ input::placeholder { color: var(--dim); }
 #microphone[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--ground); }
 #microphone[aria-pressed="true"] .cut { display: none; }
 
-/* Getting in */
 .page { align-items: center; text-align: center; gap: 16px; overflow-y: auto; }
 .page > :first-child { margin-top: auto; }
 .page > :last-child { margin-bottom: auto; }

@@ -8,9 +8,7 @@ publish.workspace = true
 
 [features]
 default = ["gpu"]
-# Transcribes on the graphics card, through Vulkan.
 gpu = ["daemon-speech/vulkan"]
-# Speaks and transcribes from the terminal. For development only.
 dev-text = ["daemon-application/dev-text", "dep:hound"]
 
 [dependencies]

@@ -1,6 +1,3 @@
-//! Needs a real audio device, so it only runs on request:
-//! `cargo test -p daemon-audio -- --ignored`. It plays silence.
-
 use std::time::{Duration, Instant};
 
 use daemon_audio::Speaker;

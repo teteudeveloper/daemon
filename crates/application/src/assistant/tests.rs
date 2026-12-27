@@ -40,11 +40,9 @@ use crate::{
 
 mod remote;
 
-/// The length of a clip selects, from a script, what was said in it.
 #[derive(Default)]
 struct FakeStt {
     script: Mutex<Vec<String>>,
-    /// How many times the main model was used.
     transcribed: Mutex<u32>,
 }
 
@@ -86,7 +84,6 @@ impl TextToSpeech for FakeTts {
     }
 }
 
-/// Notes when it was silenced and when its volume changed.
 #[derive(Default)]
 struct FakeOutput(Mutex<Vec<&'static str>>);
 
@@ -137,13 +134,11 @@ impl AudioInput for FakeInput {
     }
 }
 
-/// Follows a script, and then understands everything without doing anything.
 #[derive(Default)]
 struct FakeModel {
     script: Mutex<VecDeque<Vec<ModelEvent>>>,
     asked: Mutex<Vec<ModelRequest>>,
     offline: Mutex<bool>,
-    /// How long it thinks before answering.
     delay: Mutex<Duration>,
 }
 
@@ -189,7 +184,6 @@ impl LanguageModel for FakeModel {
     }
 }
 
-/// Only takes note of what it would do. Everything but the volume is risky.
 struct FakeTool {
     name: &'static str,
     done: Arc<Mutex<Vec<String>>>,
@@ -255,7 +249,6 @@ impl Tool for FakeTool {
     }
 }
 
-/// A running assistant, with its clock under control.
 struct Room {
     stt: Arc<FakeStt>,
     model: Arc<FakeModel>,
@@ -268,18 +261,15 @@ struct Room {
     controls: mpsc::Sender<ControlRequest>,
     remote: mpsc::Sender<RemoteRequest>,
     config_file: PathBuf,
-    /// What the fake tools executed.
     done: Arc<Mutex<Vec<String>>>,
     service: JoinHandle<()>,
 }
 
 impl Room {
-    /// Where the name is required.
     fn new(test: &str) -> Self {
         Self::with(test, "[wake]\nname_required = true")
     }
 
-    /// Where whoever speaks is talking to the assistant.
     fn open(test: &str) -> Self {
         Self::with(test, "")
     }
@@ -308,7 +298,8 @@ impl Room {
             said: Mutex::default(),
             yielding: watch::Sender::default(),
         };
-        let config = Config::parse(config).unwrap();
+        let mut config = Config::parse(config).unwrap();
+        config.assistant.address_user_as = "senhor Carlos".to_owned();
         let model = Arc::new(FakeModel::default());
         let memory = Arc::new(SqliteMemory::new(directory.join("memory.db")));
         let done = Arc::new(Mutex::default());
@@ -372,7 +363,6 @@ impl Room {
         }
     }
 
-    /// Starts a sentence; the result finishes it.
     async fn begin(&self, text: &str) -> (UtteranceId, AudioClip) {
         let index = {
             let mut script = self.stt.script.lock().unwrap();
@@ -404,11 +394,9 @@ impl Room {
         self.events.send(event).await.unwrap();
     }
 
-    /// Says a sentence and returns what was answered.
     async fn say(&self, text: &str) -> Vec<String> {
         let speech = self.begin(text).await;
         self.finish(speech).await;
-        // Enough for the fake voice to speak, and less than any deadline.
         self.wait(6).await
     }
 
@@ -427,7 +415,6 @@ impl Room {
         std::mem::take(&mut *self.done.lock().unwrap())
     }
 
-    /// The stages recorded, in order.
     fn audited(&self) -> Vec<String> {
         let file = self.config_file.with_file_name("audit.jsonl");
         fs::read_to_string(file)
@@ -568,7 +555,6 @@ async fn an_answer_started_in_time_is_waited_for() {
     let room = Room::new("late");
     let speech = room.begin("Daemon, agora seu nome é Jarvis").await;
     room.finish(speech).await;
-    // The question takes two seconds, and then the eight-second window opens.
     room.wait(9).await;
     let speech = room.begin("Confirmo").await;
     room.wait(3).await;
@@ -630,7 +616,6 @@ async fn risky_actions_run_only_after_the_exact_word_and_only_once() {
     assert!(room.done().is_empty());
     room.say("Confirmo").await;
     assert_eq!(room.done(), [r#"power {"action":"power_off"}"#]);
-    // The same word again has nothing left to confirm.
     room.say("Confirmo").await;
     assert!(room.done().is_empty());
     assert_eq!(room.audited(), ["power confirmed", "power verified"]);
@@ -648,7 +633,6 @@ async fn unconfirmed_actions_never_run() {
     assert_eq!(room.audited(), ["power cancelled", "power expired"]);
 }
 
-/// The answer is only good for the action that was asked about.
 #[tokio::test(start_paused = true)]
 async fn a_confirmation_does_not_reach_another_action() {
     let room = Room::new("another");
@@ -662,7 +646,6 @@ async fn a_confirmation_does_not_reach_another_action() {
 #[tokio::test(start_paused = true)]
 async fn a_confirmed_action_that_cannot_be_recorded_does_not_run() {
     let room = Room::new("unrecorded");
-    // A folder in the place of the file makes the writing fail.
     fs::create_dir_all(room.config_file.with_file_name("audit.jsonl")).unwrap();
     room.say("Daemon, desliga o computador").await;
     let answer = room.say("Confirmo").await.join(" ");
@@ -687,7 +670,6 @@ async fn a_corrected_pronunciation_is_used_at_once() {
     assert!(answer.contains("Aprendi a dizer istím"), "{answer}");
 }
 
-/// "Acha o PDF mais recente e abre" works the same way.
 #[tokio::test(start_paused = true)]
 async fn the_model_can_chain_tools() {
     let room = Room::new("chain");
@@ -748,7 +730,6 @@ async fn the_title_is_not_spoken_alone() {
     assert_eq!(said, ["É Canberra."]);
 }
 
-/// Neither the model's words nor its arguments can stand for the user's answer.
 #[tokio::test(start_paused = true)]
 async fn the_model_cannot_confirm_by_itself() {
     let room = Room::new("self-confirm");
@@ -773,7 +754,6 @@ async fn commands_work_without_the_model() {
     *room.model.offline.lock().unwrap() = true;
     let said = room.say("Daemon, conta uma piada").await.join(" ");
     assert!(said.contains("não está respondendo"), "{said}");
-    // The title was already said.
     assert_eq!(room.say("aumenta o volume").await, ["Feito."]);
     assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
 }
@@ -818,13 +798,11 @@ async fn the_transcription_starts_at_the_pause() {
         .await;
         room.send(SpeechEvent::Finished { id, clip, settled }).await;
         room.wait(20).await;
-        // What was said after the pause needs another transcription.
         assert_eq!(transcribed() - before, if settled { 1 } else { 2 });
         assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
     }
 }
 
-/// The name may come right after a pause.
 #[tokio::test(start_paused = true)]
 async fn a_pause_does_not_reject_what_comes_next() {
     let room = Room::new("late-name");
@@ -928,7 +906,6 @@ async fn a_conversation_is_summarized_when_it_ends_and_can_be_resumed() {
     room.wait(700).await;
     assert_eq!(room.memories().await, ["eu prefiro hotel na praia"]);
 
-    // Another conversation knows nothing about that one.
     room.say("Daemon, conta uma piada").await;
     let last = || format!("{:?}", room.model.asked.lock().unwrap().last().unwrap());
     assert!(!last().contains("reservar o hotel"), "{}", last());
@@ -956,7 +933,6 @@ async fn the_answer_comes_in_the_language_of_the_question() {
 }
 
 impl Room {
-    /// Asks for something long, and returns while it is being spoken.
     async fn long_answer(&self) {
         self.model.says(&format!(
             "Segunda frase. Terceira frase. {}Última frase.",
@@ -984,7 +960,6 @@ async fn the_name_and_stop_silence_the_answer_at_once() {
     })
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    // The volume went down with the first sound, before the words were known.
     assert!(room.played().starts_with(&["low", "normal", "stop"]));
     let before = room.tts.said.lock().unwrap().len();
     room.finish((id, clip)).await;
@@ -992,7 +967,6 @@ async fn the_name_and_stop_silence_the_answer_at_once() {
     assert!(before < 9, "{before}");
     assert!(room.tts.said.lock().unwrap().is_empty());
 
-    // Nothing is left behind.
     assert_eq!(room.say("Daemon, conta uma piada").await, ["Entendi."]);
 }
 
@@ -1075,11 +1049,9 @@ async fn opening_the_application_makes_it_answer() {
 async fn an_open_conversation_needs_no_name() {
     let room = Room::open("open");
     assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
-    // Even long after.
     room.wait(60).await;
     room.say("aumenta o volume").await;
     assert_eq!(room.done(), [r#"volume {"action":"up"}"#]);
-    // The name is still understood.
     room.say("Daemon, aumenta o volume").await;
     assert_eq!(room.done().len(), 1);
     for _ in 0..5 {
@@ -1116,7 +1088,6 @@ async fn an_open_conversation_still_asks_for_the_exact_word() {
 async fn whoever_takes_the_floor_is_heard() {
     let room = Room::open("open-interrupt");
     room.long_answer().await;
-    // Reacting is not interrupting.
     let speech = room.begin("aham").await;
     room.finish(speech).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1132,7 +1103,6 @@ async fn a_click_only_stops_the_hearing() {
     let last_mode = || *room.input.modes.lock().unwrap().last().unwrap();
     let muted = room.config_file.with_file_name("muted");
     room.long_answer().await;
-    // Not even who was talking at that moment interrupts.
     let speech = room.begin("espera, coloca o volume em 30").await;
     room.control(ControlCommand::Toggle).await;
     room.finish(speech).await;
@@ -1148,7 +1118,6 @@ async fn a_click_only_stops_the_hearing() {
     assert_eq!(last_mode(), InputMode::Released);
     assert!(room.say("conta uma piada").await.is_empty());
 
-    // Coming back says nothing.
     room.control(ControlCommand::Toggle).await;
     assert!(room.wait(3).await.is_empty() && !muted.exists());
     assert_eq!((status().face, status().muted), (Face::Idle, false));
@@ -1175,7 +1144,6 @@ async fn what_was_asked_before_the_click_is_answered() {
     let (id, clip) = speech.clone();
     room.send(SpeechEvent::Paused { id, clip }).await;
     room.control(ControlCommand::Mute).await;
-    // The microphone delivers what it had when it is released.
     room.finish(speech).await;
     assert_eq!(room.wait(6).await, ["Entendi."]);
     assert_eq!(room.status.borrow().face, Face::Muted);
@@ -1199,7 +1167,6 @@ async fn whoever_goes_on_talking_completes_the_request() {
     *room.model.delay.lock().unwrap() = Duration::from_secs(2);
     for (more, expected) in [
         ("em Natal", "quero viajar em julho em Natal"),
-        // Only a reaction, so nothing changes.
         ("aham", "quero viajar em julho"),
     ] {
         let speech = room.begin("quero viajar em julho").await;
@@ -1213,7 +1180,6 @@ async fn whoever_goes_on_talking_completes_the_request() {
         );
         room.wait(20).await;
     }
-    // Giving up is not completing.
     let speech = room.begin("quero viajar em julho").await;
     room.finish(speech).await;
     room.wait(1).await;
@@ -1228,7 +1194,6 @@ async fn talking_over_the_last_words_is_heard() {
         room.finish(speech).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         let speech = room.begin(text).await;
-        // By now the answer is over.
         assert_eq!(room.wait(2).await, ["Entendi."]);
         room.finish(speech).await;
         assert_eq!(room.wait(6).await.len(), answers, "{text}");
@@ -1253,7 +1218,6 @@ async fn it_introduces_itself_and_can_be_closed_by_voice() {
         room.say("Quem é você?").await,
         ["Sou a assistente pessoal do senhor Carlos."]
     );
-    // Without the name, this is only the beginning of a request.
     room.say("fecha o").await;
     assert!(!room.service.is_finished());
     assert_eq!(room.say("fecha o Daemon").await, ["Até logo."]);
@@ -1324,7 +1288,6 @@ async fn it_does_not_start_over_someone() {
     room.finish(speech).await;
     room.wait(0).await;
     tokio::time::sleep(Duration::from_millis(900)).await;
-    // The answer is ready in the middle of this.
     let (id, clip) = room.begin("aham").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(room.status.borrow().face, Face::Speaking);
@@ -1346,7 +1309,6 @@ async fn recent_things_are_searched_before_answering() {
         [r#"web_search {"query":"Quanto tá o dólar hoje"}"#]
     );
 
-    // A page cannot give orders, nor get anything back to the internet.
     room.model
         .calls("open_application", json!({ "application": "x" }));
     room.model
@@ -1357,7 +1319,6 @@ async fn recent_things_are_searched_before_answering() {
         [r#"web_search {"query":"Quanto tá o euro hoje"}"#]
     );
 
-    // What was read is not kept in the conversation.
     room.say("conta uma piada").await;
     let asked = room.model.asked.lock().unwrap();
     let kept = format!("{:?}", asked.last().unwrap().messages);

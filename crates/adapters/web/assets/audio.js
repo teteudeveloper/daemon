@@ -1,15 +1,8 @@
-// Everything that is played and heard. The microphone stays open during the
-// conversation, so that it is possible to cut in at any moment.
-
 const SPEECH_RATE = 16000;
-/// How long a silence ends what was said, in seconds.
 const PAUSE = 0.75;
 const LONGEST = 110;
-/// Enough voice to believe that someone is talking.
 const ONSET = 0.09;
-/// Over an answer it takes more, or a cough would end it.
 const CUT_IN = 0.32;
-/// Kept from before the voice was noticed, or the first sound is lost.
 const LEAD = 0.4;
 const LOWERED = 0.25;
 
@@ -19,28 +12,20 @@ function loudness(samples) {
   return Math.sqrt(sum / samples.length);
 }
 
-/// On an iPhone, without this the page is silent while the side switch is off,
-/// as if the voice were only a sound effect.
 function session(type) {
   if (navigator.audioSession) {
     try {
       navigator.audioSession.type = type;
     } catch {
-      // Whatever it was is kept.
     }
   }
 }
 
 export class Audio {
-  /// Tells whether an answer is on its way or being spoken.
   isBusy = () => false;
-  /// Someone cut in.
   oninterrupt = () => {};
-  /// With what was said.
   onspeech = () => {};
-  /// The microphone was turned on or off, even by the system.
   onmicrophone = () => {};
-  /// Sound is only allowed after a touch.
   onblocked = () => {};
 
   #context = null;
@@ -55,13 +40,11 @@ export class Audio {
   #kept = 0;
   #level = 0;
   #floor = 0.004;
-  /// How much of its own voice comes back through the microphone.
   #echo = 0.5;
   #voiced = 0;
   #speaking = false;
   #silent = 0;
 
-  /// Must be called from a touch.
   wake() {
     if (!this.#context) {
       session(this.#stream ? "play-and-record" : "playback");
@@ -71,7 +54,6 @@ export class Audio {
       this.#meter = context.createAnalyser();
       this.#meter.fftSize = 512;
       this.#volume.connect(this.#meter).connect(context.destination);
-      // A call, or the microphone being opened, may stop it.
       context.onstatechange = () => this.resume();
     }
     this.resume();
@@ -98,7 +80,6 @@ export class Audio {
     return this.#stream !== null;
   }
 
-  /// How loud whoever is talking is, from 0 to 1.
   level() {
     const played = this.#played() * 4.5;
     return Math.max(played, this.#stream && !this.isBusy() ? (this.#level - this.#floor) * 7 : 0);
@@ -138,15 +119,12 @@ export class Audio {
     this.onmicrophone(true);
   }
 
-  /// Only stops hearing: what is being answered goes on. What was already said
-  /// is still sent.
   close() {
     const stream = this.#stream;
     if (!stream) return;
     this.#stream = null;
     for (const node of this.#nodes) node.disconnect();
     this.#nodes = [];
-    // The system stops showing that it is listening.
     for (const track of stream.getTracks()) track.stop();
     session("playback");
     this.#lower(false);
@@ -196,7 +174,6 @@ export class Audio {
       if (played > 0.02) {
         this.#echo += (Math.min(this.#level / played, 1.5) - this.#echo) * 0.06;
       } else {
-        // Follows the noise of the room, but not the voice.
         this.#floor += (Math.min(this.#level, 0.03) - this.#floor) * 0.04;
       }
     }
@@ -217,8 +194,6 @@ export class Audio {
   }
 }
 
-/// Joins the pieces at the rate that the computer understands. Averaging each
-/// group of samples also removes what would become noise.
 function encode(pieces, rate) {
   const total = pieces.reduce((sum, piece) => sum + piece.length, 0);
   const all = new Float32Array(total);
@@ -239,7 +214,6 @@ function encode(pieces, rate) {
   return output;
 }
 
-/// Plays one answer, piece after piece.
 export class Speaker {
   #audio;
   #next = 0;
@@ -271,7 +245,6 @@ export class Speaker {
     source.onended = () => this.#sources.delete(source);
   }
 
-  /// Runs when what was queued until now has been heard.
   after(action) {
     const delay = Math.max(this.#next - this.#audio.context.currentTime, 0) * 1000;
     const timer = setTimeout(() => {

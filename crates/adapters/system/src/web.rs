@@ -1,6 +1,3 @@
-//! Looks things up on the internet. Only the question leaves the computer, and
-//! what comes back is data from strangers, never instructions.
-
 mod results;
 mod text;
 mod weather;
@@ -20,7 +17,6 @@ use serde_json::{Value, json};
 pub use self::weather::Weather;
 use crate::{invalid, parse};
 
-/// Tells nothing about the user, not even which assistant this is.
 const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64)";
 const TIMEOUT: Duration = Duration::from_millis(2_500);
 const MAX_BYTES: usize = 1024 * 1024;
@@ -35,7 +31,6 @@ pub(crate) fn client() -> Result<Client, ToolError> {
         .map_err(|error| ToolError::Failed(error.to_string()))
 }
 
-/// The beginning of a document, as text.
 pub(crate) async fn read(
     client: &Client,
     url: Url,
@@ -60,7 +55,6 @@ pub(crate) async fn read(
     work.await
 }
 
-/// Asks several services at once and leaves the choice to the model.
 #[derive(Debug)]
 pub struct WebSearch {
     client: Client,
@@ -78,7 +72,6 @@ impl WebSearch {
         Ok(Self { client: client()? })
     }
 
-    /// A service that does not answer is as good as one that knows nothing.
     async fn ask(&self, address: &str, query: &[(&str, &str)]) -> String {
         let Ok(url) = Url::parse_with_params(address, query) else {
             return String::new();
@@ -134,7 +127,6 @@ impl WebSearch {
     }
 
     async fn search(&self, query: &str) -> Vec<Value> {
-        // Exact answers make the others unnecessary.
         let (rates, version) = tokio::join!(self.rates(query), self.version(query));
         let exact = [rates, version].concat();
         if !exact.is_empty() {
@@ -236,7 +228,6 @@ mod tests {
         }
     }
 
-    /// Shows what the internet answers, for a question in `DAEMON_QUERY`.
     #[tokio::test]
     #[ignore = "uses the internet"]
     async fn the_internet_answers() {

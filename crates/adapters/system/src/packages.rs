@@ -1,6 +1,3 @@
-//! Installing and removing programs with the distribution's own manager. The
-//! password goes to the system's window, never through here.
-
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
@@ -16,7 +13,6 @@ use crate::{Runner, invalid, parse, runner::Captured, texts, unverified, verifie
 
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
 const MAX_OUTPUT: usize = 20_000;
-/// The system does not start, or cannot be repaired, without them.
 const ESSENTIAL: &[&str] = &[
     "apt",
     "base",
@@ -50,13 +46,10 @@ const ESSENTIAL: &[&str] = &[
     "zypper",
 ];
 
-/// What changes from one distribution to another.
 #[derive(Debug)]
 struct Manager {
     program: &'static str,
-    /// Succeeds when the package exists in the repositories.
     exists: &'static [&'static str],
-    /// Succeeds when the package is installed.
     installed: &'static [&'static str],
     install: &'static [&'static str],
     remove: &'static [&'static str],
@@ -122,7 +115,6 @@ fn parameters() -> Value {
     texts(&[("package", "Name of the program or package")])
 }
 
-/// The ways a spoken name is usually written as a package.
 fn candidates(spoken: &str) -> Vec<String> {
     let exact = spoken.trim().to_lowercase();
     let folded = fold(spoken);
@@ -133,7 +125,6 @@ fn candidates(spoken: &str) -> Vec<String> {
     names
 }
 
-/// Nothing that could pass for an option or for something else.
 fn is_name(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_alphanumeric())
         && text
@@ -158,8 +149,6 @@ async fn resolve(
     Err(ToolError::Refused(format!("{missing} {name}")))
 }
 
-/// Runs the manager as root, which the system only allows after asking for the
-/// password in its own window.
 async fn change(
     runner: &dyn Runner,
     command: &'static [&'static str],
@@ -189,7 +178,6 @@ async fn change(
     Err(ToolError::Refused(reason.to_owned()))
 }
 
-/// Installs a program from the distribution's repositories.
 #[derive(Debug, Clone)]
 pub struct InstallPackage {
     pub runner: Arc<dyn Runner>,
@@ -263,7 +251,6 @@ impl Tool for InstallPackage {
     }
 }
 
-/// Removes an installed program.
 #[derive(Debug, Clone)]
 pub struct RemovePackage {
     pub runner: Arc<dyn Runner>,
@@ -351,7 +338,6 @@ mod tests {
     use super::*;
     use crate::runner::fake::FakeRunner;
 
-    /// A system with pacman, where only some packages exist.
     fn system(exists: &'static [&'static str]) -> Arc<FakeRunner> {
         let installed = AtomicBool::new(false);
         Arc::new(FakeRunner::new(move |line| {

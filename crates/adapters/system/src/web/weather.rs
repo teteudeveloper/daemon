@@ -1,5 +1,3 @@
-//! The weather, from Open-Meteo, which needs no account.
-
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -84,7 +82,6 @@ impl Weather {
     }
 }
 
-/// The codes of the World Meteorological Organization.
 fn sky(code: u8) -> &'static str {
     match code {
         0 => "céu limpo",
@@ -164,7 +161,6 @@ impl Tool for Weather {
         _: ToolContext,
     ) -> Result<ToolOutcome, ToolError> {
         let Args { city } = parse(&action.into_args_for(Self::NAME)?)?;
-        // "Natal, RN" is not found, and "Natal" is.
         let name = city.split([',', '-']).next().unwrap_or(&city).trim();
         let places: Places = self
             .get(

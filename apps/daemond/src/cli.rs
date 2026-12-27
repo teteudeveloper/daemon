@@ -34,17 +34,18 @@ Daemon, assistente pessoal por voz
 Uso: daemond <comando> [--config ARQUIVO]
 
 Comandos:
-  open           inicia o serviço, se for preciso, e avisa que está ouvindo
-  run            executa o serviço neste terminal
-  mute           faz o serviço parar de ouvir e libera o microfone
-  unmute         faz o serviço voltar a ouvir
-  toggle         alterna entre os dois; bom para um atalho de teclado
-  connect        mostra na tela como conectar um celular ou outro computador
-  devices        lista os aparelhos conectados
-  disconnect     desconecta todos os aparelhos
-  check-config   valida a configuração e sai
-  help           mostra esta ajuda
-  version        mostra a versão
+  open             inicia o serviço, se for preciso, e avisa que está ouvindo
+  run              executa o serviço neste terminal
+  mute             faz o serviço parar de ouvir e libera o microfone
+  unmute           faz o serviço voltar a ouvir
+  toggle           alterna entre os dois; bom para um atalho de teclado
+  connect          mostra na tela como conectar um celular ou outro computador
+  devices          lista os aparelhos conectados
+  disconnect       desconecta todos os aparelhos
+  set OPÇÃO VALOR  muda uma opção, como em: set assistant.name Jarvis
+  check-config     valida a configuração e sai
+  help             mostra esta ajuda
+  version          mostra a versão
 ",
     dev_usage!(),
     "
@@ -65,6 +66,10 @@ pub enum Command {
     Connect,
     Devices,
     Disconnect,
+    Set {
+        key: String,
+        value: String,
+    },
     #[cfg(feature = "dev-text")]
     Hear {
         files: Vec<PathBuf>,
@@ -113,6 +118,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         "open" => Command::Open,
         "run" => Command::Run {
             config: options(args, false)?.config,
+        },
+        "set" => match (args.next(), args.next(), args.next()) {
+            (Some(key), Some(value), None) => Command::Set {
+                key: key.to_string_lossy().into_owned(),
+                value: value.to_string_lossy().into_owned(),
+            },
+            _ => bail!("informe a opção e o valor"),
         },
         "check-config" => Command::CheckConfig {
             config: options(args, false)?.config,

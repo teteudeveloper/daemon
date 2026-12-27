@@ -9,7 +9,6 @@ use daemon_domain::{
 };
 use serde_json::{Value, json};
 
-/// Changes the assistant's name in the user's configuration.
 #[derive(Debug)]
 pub struct RenameTool {
     pub config_file: PathBuf,

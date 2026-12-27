@@ -1,5 +1,3 @@
-//! Which processes belong to an application.
-
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
 use daemon_domain::{action::ToolError, text::fold};
@@ -8,12 +6,9 @@ use rustix::{
     process::{Pid, PidfdFlags, Signal, getuid, pidfd_open, pidfd_send_signal},
 };
 
-/// How an application is recognized among the running processes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
-    /// Name of the `.desktop` file, without the extension.
     pub id: String,
-    /// File name of a program that belongs to no other application.
     pub program: Option<String>,
 }
 
@@ -21,11 +16,9 @@ pub struct Identity {
 pub struct Process {
     pid: i32,
     parent: i32,
-    /// Tells this process from a later one with the same number.
     started: u64,
 }
 
-/// The user's processes that belong to the application.
 pub fn find(identity: &Identity) -> Vec<Process> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
@@ -52,15 +45,12 @@ fn belongs(directory: &Path, identity: &Identity) -> bool {
     unit || (identity.program.is_some() && program() == identity.program)
 }
 
-/// The innermost application unit in `/proc/<pid>/cgroup`.
 fn unit_of(cgroup: &str) -> Option<&str> {
     cgroup.lines().next()?.rsplit('/').find(|part| {
         part.starts_with("app-") && (part.ends_with(".service") || part.ends_with(".scope"))
     })
 }
 
-/// Desktops name units `app-[launcher-]<id>@<random>.service` or
-/// `app-[launcher-]<id>-<random>.scope`, but not all escape the identifier.
 fn unit_is_of(unit: &str, id: &str) -> bool {
     let compact = |text: &str| fold(text).replace(' ', "");
     let Some((stem, kind)) = unit
@@ -80,7 +70,6 @@ fn unit_is_of(unit: &str, id: &str) -> bool {
         .any(|candidate| compact(&unescape_unit(candidate)) == id)
 }
 
-/// Writes a name the way systemd expects, with everything unusual as `\xNN`.
 pub fn escape_unit(name: &str) -> String {
     name.bytes()
         .map(|byte| match byte {
@@ -116,7 +105,6 @@ fn unescape_unit(name: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Leaves out the processes started by another one in the list.
 pub fn main_processes(processes: Vec<Process>) -> Vec<Process> {
     let pids: Vec<i32> = processes.iter().map(|process| process.pid).collect();
     processes
@@ -128,9 +116,7 @@ pub fn main_processes(processes: Vec<Process>) -> Vec<Process> {
 impl Process {
     fn read(pid: i32) -> Option<Self> {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // The program name comes in parentheses and may contain anything.
         let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-        // A zombie has already ended, and only waits for its parent.
         if *fields.first()? == "Z" {
             return None;
         }
@@ -145,14 +131,11 @@ impl Process {
         Self::read(self.pid).is_some_and(|now| now.started == self.started)
     }
 
-    /// Does nothing if the process has already ended.
     pub fn signal(&self, signal: Signal) -> Result<(), ToolError> {
         let failed = |error: Errno| ToolError::Failed(format!("processo {}: {error}", self.pid));
         let Some(pid) = Pid::from_raw(self.pid) else {
             return Ok(());
         };
-        // The descriptor keeps pointing to the same process, even if the number
-        // is reused between the check and the signal.
         let descriptor = match pidfd_open(pid, PidfdFlags::empty()) {
             Ok(descriptor) => descriptor,
             Err(Errno::SRCH) => return Ok(()),
@@ -197,11 +180,8 @@ mod tests {
 
     #[test]
     fn only_the_chosen_process_is_signalled() {
-        // A copy with a unique name stands for the application.
         let program = format!("daemon-test-{}", std::process::id());
         let path = std::env::temp_dir().join(&program);
-        // Copied by another process, or the file could still be open for writing
-        // in a program started by a parallel test, which keeps it from running.
         let copied = Command::new("cp").arg("/usr/bin/sleep").arg(&path).status();
         assert!(copied.unwrap().success());
         let mut child = Command::new(&path).arg("30").spawn().unwrap();

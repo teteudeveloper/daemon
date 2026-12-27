@@ -1,5 +1,3 @@
-/// Joins the pieces of an answer into sentences, so that each one can be spoken
-/// as soon as it is complete.
 #[derive(Debug, Default)]
 pub struct Sentences {
     buffer: String,
@@ -20,7 +18,6 @@ impl Sentences {
         complete
     }
 
-    /// What is left when the answer ends.
     pub fn finish(&mut self) -> Option<String> {
         if self.is_reasoning() {
             self.buffer.clear();
@@ -28,8 +25,6 @@ impl Sentences {
         clean(&std::mem::take(&mut self.buffer))
     }
 
-    /// The server separates the reasoning of the models it knows. This covers
-    /// the others, since it must never be spoken.
     fn is_reasoning(&self) -> bool {
         self.buffer.trim_start().starts_with("<think>")
     }
@@ -49,8 +44,6 @@ fn clean(sentence: &str) -> Option<String> {
     (!sentence.is_empty()).then(|| sentence.to_owned())
 }
 
-/// Where the first sentence ends. A mark only counts when followed by a space,
-/// which leaves "3.5" and "contrato.pdf" whole.
 fn boundary(text: &str) -> Option<usize> {
     let mut previous = ' ';
     let mut word = String::new();
@@ -73,7 +66,6 @@ fn boundary(text: &str) -> Option<usize> {
     None
 }
 
-/// "Sr. Carlos" and "1. Abra" go on.
 fn is_abbreviation(word: &str) -> bool {
     let word = word.trim_end_matches('.').to_lowercase();
     ["sr", "sra", "dr", "dra", "prof"].contains(&word.as_str())

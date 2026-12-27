@@ -13,7 +13,7 @@ use daemon_application::{
     channels::{ControlRequest, RemoteRequest},
 };
 use daemon_audio::Microphone;
-use daemon_config::{Config, XdgPaths};
+use daemon_config::{Config, XdgPaths, save_setting};
 use daemon_domain::listening::InputMode;
 use daemon_ipc::{ControlCommand, Face, Status};
 use daemon_memory::SqliteMemory;
@@ -56,6 +56,10 @@ fn dispatch() -> Result<()> {
             let (config, origin) = load_config(config)?;
             info!(%origin, "configuration loaded");
             serve(config, file, &paths)?;
+        }
+        Command::Set { key, value } => {
+            save_setting(&XdgPaths::from_env()?.config_file(), &key, &value)?;
+            println!("Pronto. Reinicie o Daemon para aplicar.");
         }
         Command::Open => session::open()?,
         Command::Control(command) => send_control(command)?,
@@ -120,7 +124,6 @@ async fn block_on(task: impl Future<Output = Result<()>>) -> Result<()> {
     task.await
 }
 
-/// A missing file is fine at the default location, but not when asked for by name.
 fn load_config(explicit: Option<PathBuf>) -> Result<(Config, String)> {
     let path = match explicit {
         Some(path) => path,
@@ -145,7 +148,6 @@ fn init_logging() -> Result<()> {
         Ok(value) => {
             EnvFilter::try_new(&value).with_context(|| format!("DAEMON_LOG inválido: {value}"))?
         }
-        // The model libraries report every internal detail at the info level.
         Err(env::VarError::NotPresent) => EnvFilter::new("info,ort=warn,whisper_rs=warn"),
         Err(error) => return Err(error).context("DAEMON_LOG inválido"),
     };
@@ -161,7 +163,6 @@ async fn send_control(command: ControlCommand) -> Result<()> {
     control::send(&XdgPaths::from_env()?.control_socket(), command).await
 }
 
-/// Not being able to is no reason to stop working on this computer.
 fn open_to_devices(
     config: &Config,
     access: Access,
@@ -177,7 +178,6 @@ fn open_to_devices(
         controls,
         status: status.subscribe(),
     };
-    // The configuration only accepts valid ones.
     let port = u16::try_from(config.remote.port).unwrap_or_default();
     match daemon_web::bind(remote, port) {
         Ok(server) => {
@@ -198,10 +198,8 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         signal(SignalKind::terminate()).context("não foi possível observar o SIGTERM")?;
     let mut interrupt =
         signal(SignalKind::interrupt()).context("não foi possível observar o SIGINT")?;
-    // First, so a second instance ends before loading any model.
     let (visible, hidden) = (watch::Sender::default(), watch::Sender::default());
     visible.send_replace(Status {
-        // The models are still being loaded.
         face: Face::Thinking,
         corner: engines::corner(&config)?,
         ..Status::default()
@@ -209,7 +207,6 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let shown = if config.indicator.enabled {
         visible.subscribe()
     } else {
-        // Always the same, so that there is never anything to show.
         hidden.subscribe()
     };
     let invite = Invite::default();
@@ -235,7 +232,6 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
     let microphone = Arc::new(microphone);
     tokio::spawn(meter(Arc::clone(&status), microphone.clone()));
     info!(name = %config.assistant.name, "listening");
-    // One at a time: whoever asks waits for the previous answer.
     let (requests, remote) = mpsc::channel(1);
     if config.remote.enabled {
         let access = Access::new(paths.remote_dir());

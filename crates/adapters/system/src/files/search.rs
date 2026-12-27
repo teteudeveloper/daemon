@@ -10,15 +10,12 @@ use serde::Deserialize;
 
 use super::Boundaries;
 
-/// Enough for a large home folder; a partial answer is better than none.
 const MAX_TIME: Duration = Duration::from_secs(4);
 const MAX_MATCHES: usize = 1_000;
 const MIN_SIMILARITY: f64 = 0.8;
 
-/// Folders with many files that nobody looks for by name.
 const GENERATED: &[&str] = &["__pycache__", "node_modules", "target", "venv"];
 
-/// Said along with a name, but not part of it.
 const FILLER: &[&str] = &[
     "a",
     "as",
@@ -50,12 +47,10 @@ const FILLER: &[&str] = &[
     "uma",
 ];
 
-/// Ask for the last one that was changed, among all that match.
 const NEWEST: &[&str] = &[
     "recente", "recentes", "ultima", "ultimas", "ultimo", "ultimos",
 ];
 
-/// Kinds of file, as people call them.
 const TYPES: &[(&str, &[&str])] = &[
     ("audio", &["flac", "m4a", "mp3", "ogg", "opus", "wav"]),
     ("apresentacao", &["key", "odp", "ppt", "pptx"]),
@@ -73,7 +68,6 @@ const TYPES: &[(&str, &[&str])] = &[
     ("pdf", &["pdf"]),
 ];
 
-/// Standard folders have English names in many systems.
 const FOLDERS: &[(&str, &str)] = &[
     ("area de trabalho", "Desktop"),
     ("documentos", "Documents"),
@@ -100,7 +94,6 @@ pub struct Match {
     modified: SystemTime,
 }
 
-/// What was asked, prepared for comparison.
 struct Wanted {
     words: Vec<String>,
     extensions: Vec<&'static str>,
@@ -129,7 +122,6 @@ impl Wanted {
         wanted
     }
 
-    /// How well a name matches, from 0 to 1.
     fn score(&self, path: &Path, is_folder: bool) -> f64 {
         let text =
             |part: Option<&std::ffi::OsStr>| fold(&part.unwrap_or_default().to_string_lossy());
@@ -146,7 +138,6 @@ impl Wanted {
         } else {
             text(path.file_stem())
         };
-        // "relatório txt" may be the name and the extension.
         let mut words = self.words.as_slice();
         if let [rest @ .., last] = words
             && !rest.is_empty()
@@ -177,15 +168,10 @@ impl Wanted {
     }
 }
 
-/// Whether the request itself says which one of several matches it wants.
 pub fn asks_for_newest(query: &str) -> bool {
     Wanted::new(query).newest
 }
 
-/// Matches from best to worst; among equals, the most recent comes first.
-///
-/// Hidden items and links are left out, so the search cannot leave the
-/// permitted folders.
 pub fn search(boundaries: &Boundaries, query: &str, kind: Kind) -> Vec<Match> {
     if let Some(path) = exact(boundaries, query, kind) {
         return vec![Match {
@@ -257,7 +243,6 @@ pub fn search(boundaries: &Boundaries, query: &str, kind: Kind) -> Vec<Match> {
     matches
 }
 
-/// A full path, or one of the standard folders.
 fn exact(boundaries: &Boundaries, query: &str, kind: Kind) -> Option<PathBuf> {
     let query = query.trim();
     let path = if query.starts_with('/') {

@@ -1,7 +1,3 @@
-//! Tools that act on the system, and the record of what they did.
-//!
-//! Every tool reports what it could observe, never what it merely requested.
-
 mod applications;
 mod audit;
 mod blocked;
@@ -34,12 +30,10 @@ use daemon_domain::action::{Risk, ToolError, ToolOutcome};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// Reads the arguments into the type each tool declares.
 fn parse<T: DeserializeOwned>(args: &Value) -> Result<T, ToolError> {
     T::deserialize(args).map_err(|error| ToolError::InvalidArguments(error.to_string()))
 }
 
-/// Arguments that cannot be understood are never executed.
 fn invalid() -> Risk {
     Risk::Forbidden {
         reason: "não entendi os detalhes do pedido".to_owned(),
@@ -59,7 +53,6 @@ fn unverified(summary: impl Into<String>, reason: &str) -> ToolOutcome {
     }
 }
 
-/// The schema of a tool that takes one word out of a fixed list.
 fn choice(field: &str, options: &[&str]) -> Value {
     json!({
         "type": "object",
@@ -69,7 +62,6 @@ fn choice(field: &str, options: &[&str]) -> Value {
     })
 }
 
-/// The schema of a tool that takes only texts, all of them required.
 fn texts(fields: &[(&str, &str)]) -> Value {
     let properties: serde_json::Map<String, Value> = fields
         .iter()
@@ -104,7 +96,6 @@ mod testing {
         }
     }
 
-    /// Runs a tool the way the service does, answering "confirmo" if asked.
     pub async fn run(tool: &dyn Tool, args: Value) -> Result<ToolOutcome, ToolError> {
         let action = match propose(tool, args).await? {
             Decision::Approved(action) => action,

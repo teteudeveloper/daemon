@@ -1,11 +1,8 @@
-//! Reading of `.desktop` files, following the freedesktop specification.
-
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
 
-/// Terminals known to accept a command, and how each one takes it.
 const TERMINALS: &[(&str, &[&str])] = &[
     ("xdg-terminal-exec", &[]),
     ("alacritty", &["-e"]),
@@ -18,9 +15,7 @@ const TERMINALS: &[(&str, &[&str])] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// File name, such as `org.gnome.Meld.desktop`.
     pub id: String,
-    /// The first one is in the user's language.
     pub names: Vec<String>,
     pub generic_names: Vec<String>,
     pub keywords: Vec<String>,
@@ -30,7 +25,6 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Returns nothing for entries that should not be offered to the user.
     pub fn read(path: &Path, id: String, desktops: &str) -> Option<Self> {
         Self::parse(&fs::read_to_string(path).ok()?, id, desktops)
     }
@@ -41,7 +35,6 @@ impl Entry {
             .map(str::trim)
             .skip_while(|line| *line != "[Desktop Entry]")
             .skip(1)
-            // The next groups describe secondary actions, such as "new window".
             .take_while(|line| !line.starts_with('['))
             .filter(|line| !line.starts_with('#'))
             .filter_map(|line| line.split_once('='))
@@ -100,12 +93,10 @@ impl Entry {
         })
     }
 
-    /// The name in the user's language, if the program has one.
     pub fn name(&self) -> &str {
         self.names.first().map_or("", String::as_str)
     }
 
-    /// The program and its arguments, ready to be executed without a shell.
     pub fn command(&self) -> Option<Vec<String>> {
         let command = split_command(&self.exec)?;
         if !self.terminal {
@@ -118,7 +109,6 @@ impl Entry {
         Some(wrapped)
     }
 
-    /// File name of the program, such as `spotify`.
     pub fn program(&self) -> Option<String> {
         let command = split_command(&self.exec)?;
         let name = Path::new(command.first()?).file_name()?;
@@ -131,7 +121,6 @@ fn in_path(program: &str) -> bool {
         .is_some_and(|path| env::split_paths(&path).any(|folder| folder.join(program).is_file()))
 }
 
-/// Undoes the escapes every text field may have.
 fn unescape(value: &str) -> String {
     let mut result = String::with_capacity(value.len());
     let mut chars = value.chars();
@@ -153,7 +142,6 @@ fn unescape(value: &str) -> String {
     result
 }
 
-/// Splits an `Exec` line, dropping the codes that stand for files to open.
 fn split_command(exec: &str) -> Option<Vec<String>> {
     let mut arguments = Vec::new();
     let mut current: Option<String> = None;

@@ -22,7 +22,6 @@ const MONTHS: [&str; 12] = [
     "dezembro",
 ];
 
-/// Spells dates and times out.
 pub(super) fn expand(text: &str) -> String {
     static ISO_DATE: LazyLock<Regex> =
         LazyLock::new(|| pattern(r"\b(\d{4})-(\d{2})-(\d{2})(?:T|\b)"));
@@ -53,7 +52,6 @@ pub(super) fn expand(text: &str) -> String {
     HOURS
         .replace_all(&text, |c: &Captures<'_>| {
             let (hour, minute) = (number(&c[2]), c.get(3).map_or(0, |m| number(m.as_str())));
-            // "às 8h" is a time of day; "dura 8h" is an amount of time.
             match c.get(1) {
                 Some(preposition) => time_of_day(Some(preposition.as_str()), hour, minute)
                     .unwrap_or_else(|| c[0].to_owned()),
@@ -63,7 +61,6 @@ pub(super) fn expand(text: &str) -> String {
         .into_owned()
 }
 
-/// Patterns only capture a few digits, so parsing cannot fail in practice.
 fn number(digits: &str) -> u64 {
     digits.parse().unwrap_or_default()
 }
@@ -82,7 +79,6 @@ fn date(day: &str, month: &str, year: Option<&str>) -> Option<String> {
         Some(year) => format!(" de {year}"),
         None => String::new(),
     };
-    // The year is left in digits for the number rules to spell.
     Some(format!("{day} de {month}{year}"))
 }
 
@@ -112,7 +108,6 @@ fn time_of_day(preposition: Option<&str>, hour: u64, minute: u64) -> Option<Stri
     Some(format!("{lead}{name}{minutes}{period}"))
 }
 
-/// One o'clock, noon and midnight are singular, and noon is masculine.
 fn agree(preposition: &str, hour: u64) -> String {
     let lower = preposition.to_lowercase();
     let agreed = match (lower.as_str(), hour) {

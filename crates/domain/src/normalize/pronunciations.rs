@@ -2,11 +2,9 @@ use std::collections::HashMap;
 
 use regex::{Captures, Regex, RegexBuilder};
 
-/// How to say proper names and foreign terms.
 #[derive(Debug, Clone, Default)]
 pub struct Pronunciations {
     by_term: HashMap<String, String>,
-    /// Absent when there are no terms, since an empty pattern matches everywhere.
     pattern: Option<Regex>,
 }
 
@@ -64,7 +62,6 @@ fn compile<'a>(
     if terms.is_empty() {
         return Ok(None);
     }
-    // Longer terms first, so that "GitHub" wins over "Git".
     terms.sort_by_key(|term| std::cmp::Reverse(term.len()));
     let alternatives: Vec<String> = terms.iter().map(|term| whole_word(term)).collect();
     RegexBuilder::new(&alternatives.join("|"))
@@ -74,7 +71,6 @@ fn compile<'a>(
         .map_err(|_| InvalidPronunciation::TooLarge)
 }
 
-/// A word boundary only makes sense next to a letter or digit; "C++" has none at the end.
 fn whole_word(term: &str) -> String {
     let edge = |c: Option<char>| {
         if c.is_some_and(char::is_alphanumeric) {

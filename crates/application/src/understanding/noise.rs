@@ -1,8 +1,5 @@
-//! Tells a request from what is left when nobody asked for anything.
-
 use daemon_domain::text::fold;
 
-/// The transcriber learned from subtitles, and writes these over noises.
 const INVENTED: &[&str] = &[
     "amara org",
     "legendas pela comunidade",
@@ -15,26 +12,21 @@ const INVENTED: &[&str] = &[
     "obrigada por assistir",
     "o nome do assistente e",
 ];
-/// Sounds of someone thinking or reacting.
 const SOUNDS: &[&str] = &[
     "a", "ah", "aham", "ahn", "ai", "e", "eh", "ha", "han", "hein", "hm", "hmm", "hum", "ih", "ne",
     "o", "oh", "opa", "ta", "tsc", "uai", "ue", "uh", "uhum", "um", "musica", "risos", "aplausos",
 ];
-/// An answer in a conversation, but not the beginning of one.
 const REACTIONS: &[&str] = &[
     "beleza", "bom", "certo", "claro", "entendi", "isso", "legal", "nao", "obrigada", "obrigado",
     "ok", "sim", "tchau", "valeu", "tudo", "bem",
 ];
 
-/// `talking` is whether the assistant has just said something, which makes a
-/// single "sim" meaningful.
 pub fn is_noise(text: &str, talking: bool) -> bool {
     let text = fold(text);
     if INVENTED.iter().any(|invented| text.contains(invented)) {
         return true;
     }
     let mut words = text.split_whitespace().peekable();
-    // "Tudo bem?" by itself is a greeting.
     if words.peek().is_none() {
         return true;
     }

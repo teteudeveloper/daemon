@@ -2,18 +2,12 @@ use std::{io, thread};
 
 use tokio::sync::mpsc;
 
-/// A thread that owns a model and serves requests in order.
-///
-/// Dropping it waits for the model to be released. Otherwise the process could
-/// end in the middle of it, which crashes the graphics driver's cleanup.
 #[derive(Debug)]
 pub(crate) struct Worker<Request> {
-    /// Always present, except while being dropped.
     requests: Option<mpsc::Sender<Request>>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
-/// The thread ended and can no longer answer.
 #[derive(Debug)]
 pub(crate) struct Stopped;
 
@@ -41,10 +35,8 @@ impl<Request: Send + 'static> Worker<Request> {
 
 impl<Request> Drop for Worker<Request> {
     fn drop(&mut self) {
-        // Closing the queue is what tells the thread to finish.
         self.requests = None;
         if let Some(thread) = self.thread.take() {
-            // A panic there was already reported, and there is nothing to undo.
             let _ = thread.join();
         }
     }

@@ -50,14 +50,12 @@ const HUNDREDS: [&str; 10] = [
     "oitocentos",
     "novecentos",
 ];
-/// Singular and plural of each group of three digits, from the thousands up.
 const SCALES: [(&str, &str); 4] = [
     ("mil", "mil"),
     ("milhão", "milhões"),
     ("bilhão", "bilhões"),
     ("trilhão", "trilhões"),
 ];
-/// The scales above cover up to fifteen digits.
 const MAX_DIGITS: usize = 15;
 
 const ORDINAL_UNITS: [&str; 10] = [
@@ -76,15 +74,12 @@ const ORDINAL_TENS: [&str; 10] = [
     "nonagésimo",
 ];
 
-/// One number as written: `1.234,5` has the integer part `1234` and the fraction `5`.
 pub(super) struct Written {
     pub integer: String,
     pub fraction: Option<String>,
-    /// How the decimal mark is read: "vírgula" or "ponto".
     mark: &'static str,
 }
 
-/// Matches a number the way it is written in Portuguese, or with a decimal point.
 pub(super) const NUMBER: &str = r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?";
 
 impl Written {
@@ -93,7 +88,6 @@ impl Written {
             (integer, Some(fraction), "vírgula")
         } else {
             match text.split_once('.') {
-                // Three digits after a point are a thousands group.
                 Some((integer, fraction)) if fraction.len() != 3 && !fraction.contains('.') => {
                     (integer, Some(fraction), "ponto")
                 }
@@ -123,7 +117,6 @@ impl Written {
     }
 }
 
-/// Codes such as "007" and very long sequences are read digit by digit.
 pub(super) fn integer(digits: &str, gender: Gender) -> String {
     let is_code = digits.len() > 1 && digits.starts_with('0');
     match digits.parse() {
@@ -132,7 +125,6 @@ pub(super) fn integer(digits: &str, gender: Gender) -> String {
     }
 }
 
-/// Reads up to three decimal digits as a number, keeping the leading zeros.
 fn fraction(digits: &str) -> String {
     let significant = digits.trim_start_matches('0');
     if significant.is_empty() || significant.len() > 3 {
@@ -150,7 +142,6 @@ pub(super) fn digit_by_digit(text: &str) -> String {
         .join(" ")
 }
 
-/// Spells numbers below one quadrillion; callers send longer ones digit by digit.
 pub(super) fn cardinal(number: u64, gender: Gender) -> String {
     if number == 0 {
         return UNITS[0].to_owned();
@@ -180,7 +171,6 @@ fn scaled_group(group: u64, index: usize, gender: Gender) -> String {
     match index.checked_sub(1).and_then(|scale| SCALES.get(scale)) {
         None => below_thousand(group, gender),
         Some((name, _)) if index == 1 && group == 1 => (*name).to_owned(),
-        // Thousands agree with the noun; millions are nouns themselves.
         Some((name, _)) if index == 1 => format!("{} {name}", below_thousand(group, gender)),
         Some((singular, plural)) => {
             let name = if group == 1 { singular } else { plural };
@@ -221,7 +211,6 @@ fn unit(number: u64, gender: Gender) -> String {
     }
 }
 
-/// Ordinals above ninety-nine are rarely spoken, so they fall back to cardinals.
 pub(super) fn ordinal(number: u64, gender: Gender) -> String {
     if !(1..100).contains(&number) {
         return cardinal(number, gender);

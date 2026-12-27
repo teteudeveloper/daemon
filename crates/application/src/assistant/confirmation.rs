@@ -8,14 +8,12 @@ use daemon_domain::{
 
 use super::{Assistant, Request, Said, note, now};
 
-/// Another device takes longer to reach a button, and to send what was said.
 const REMOTE_DELAY: Duration = Duration::from_secs(7);
 
 impl Assistant {
     pub(super) async fn ask(&mut self, pending: PendingAction, request: Request) {
-        let user = &self.config.assistant.address_user_as;
-        let question = format!("{} Confirma, {user}?", pending.description());
-        // Without hearing the whole question, nobody can answer it.
+        let called = self.config.assistant.vocative();
+        let question = format!("{} Confirma{called}?", pending.description());
         match self.say(&question).await {
             Said::Heard => {}
             Said::Failed => {
@@ -36,13 +34,11 @@ impl Assistant {
         self.await_reply(pending.question_finished(now(), self.window()));
     }
 
-    /// Short words are easily misheard. Asking once more is safer than guessing,
-    /// and doing it only once keeps a television from prolonging the question.
     pub(super) async fn ask_again(&mut self, awaiting: AwaitingAction) {
         self.asked_again = true;
-        let user = &self.config.assistant.address_user_as;
+        let called = self.config.assistant.vocative();
         let word = &self.config.security.confirmation_words[0];
-        let text = format!("Não entendi, {user}. Diga {word} ou cancela.");
+        let text = format!("Não entendi{called}. Diga {word} ou cancela.");
         match self.say(&text).await {
             Said::Heard => self.await_reply(awaiting.question_repeated(now(), self.window())),
             Said::Failed => {
@@ -71,12 +67,10 @@ impl Assistant {
             expires_at: awaiting.expires_at(),
         });
         self.pending = Some(awaiting);
-        // Only what is said after the question answers it.
         self.heard = None;
         self.listening_since = now();
     }
 
-    /// Keeps, for the model, that what was asked for was not done.
     pub(super) fn forsake(&mut self, awaiting: &AwaitingAction, reason: &str) {
         let (tool, _) = awaiting.proposal();
         if let Some(Request::Model(mut turn) | Request::Direct(mut turn)) = self.turn.take()
@@ -92,7 +86,7 @@ impl Assistant {
             self.enter(AssistantState::Idle);
             return;
         };
-        let user = self.config.assistant.address_user_as.clone();
+        let called = self.config.assistant.vocative();
         let reply = self.rules.read(spoken);
         if heard_at >= awaiting.expires_at() {
             self.record_answer(&awaiting, Stage::Expired);
@@ -106,7 +100,6 @@ impl Assistant {
                 let tool = action.tool().to_owned();
                 let report = self.execute(action, Stage::Confirmed).await;
                 match self.turn.take() {
-                    // Without anything to say, the computer is being turned off.
                     Some(Request::Model(mut turn))
                         if !report.said.is_empty() && !self.is_interrupted() =>
                     {
@@ -120,10 +113,10 @@ impl Assistant {
                 }
             }
             Resolution::Cancelled => {
-                self.respond(&format!("Cancelado, {user}.")).await;
+                self.respond(&format!("Cancelado{called}.")).await;
             }
             Resolution::Expired => {
-                self.respond(&format!("O prazo acabou, {user}. Cancelei."))
+                self.respond(&format!("O prazo acabou{called}. Cancelei."))
                     .await;
             }
             Resolution::StillWaiting(awaiting) if spoken.is_empty() || self.asked_again => {

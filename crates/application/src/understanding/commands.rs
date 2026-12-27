@@ -1,9 +1,3 @@
-//! Everyday requests, recognized by fixed rules so they are answered at once
-//! and keep working without a language model.
-//!
-//! A rule covers the whole sentence. Anything else is left to the model, since
-//! acting on half a request is worse than not acting.
-
 use std::sync::LazyLock;
 
 use daemon_domain::text::fold;
@@ -18,43 +12,17 @@ pub enum Command {
     Volume(VolumeChange),
     Media(MediaAction),
     Power(PowerAction),
-    OpenApplication {
-        name: String,
-    },
-    CloseApplication {
-        name: String,
-    },
-    ForceClose {
-        name: String,
-    },
-    OpenFile {
-        query: String,
-        folder: bool,
-    },
-    FindFile {
-        query: String,
-    },
-    TrashFile {
-        query: String,
-    },
-    /// A script or program among the files of the user.
-    RunFile {
-        query: String,
-    },
-    InstallPackage {
-        name: String,
-    },
-    RemovePackage {
-        name: String,
-    },
-    MoveFile {
-        query: String,
-        folder: String,
-    },
-    RenameFile {
-        query: String,
-        name: String,
-    },
+    OpenApplication { name: String },
+    CloseApplication { name: String },
+    ForceClose { name: String },
+    OpenFile { query: String, folder: bool },
+    FindFile { query: String },
+    TrashFile { query: String },
+    RunFile { query: String },
+    InstallPackage { name: String },
+    RemovePackage { name: String },
+    MoveFile { query: String, folder: String },
+    RenameFile { query: String, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,14 +71,12 @@ macro_rules! rule {
     };
 }
 
-/// Recognizes a command in what was said after the assistant's name.
 pub fn recognize(request: &str) -> Option<Command> {
     let folded = fold(request);
     let text = without_courtesy(&folded);
     if has_second_request(text) {
         return None;
     }
-    // The new name must keep its accents and capitals.
     if let Some(command) = rename(request) {
         return Some(command);
     }
@@ -124,7 +90,6 @@ pub fn recognize(request: &str) -> Option<Command> {
         .or_else(|| application(text))
 }
 
-/// Drops polite words around the request.
 fn without_courtesy(text: &str) -> &str {
     rule!(
         BEFORE,
@@ -140,7 +105,6 @@ fn without_courtesy(text: &str) -> &str {
     &text[..end]
 }
 
-/// "Abre o Chrome e aumenta o volume" is for the model, which can do both.
 fn has_second_request(text: &str) -> bool {
     rule!(
         SECOND,
@@ -149,8 +113,6 @@ fn has_second_request(text: &str) -> bool {
     SECOND.is_match(text)
 }
 
-/// Questions vary a lot, so instead of whole sentences this looks for one known
-/// subject surrounded only by words that do not change the question.
 fn tell(text: &str) -> Option<Topic> {
     const FILLER: &[&str] = &[
         "a",
@@ -244,8 +206,6 @@ fn tell(text: &str) -> Option<Topic> {
     if COMPUTER.is_match(text) {
         return Some(Topic::Computer);
     }
-    // The transcriber sometimes writes these for "que horas são", which sounds
-    // the same. Being wrong here only tells the time.
     if text == "que oracao" {
         return Some(Topic::Time);
     }
@@ -266,8 +226,6 @@ fn tell(text: &str) -> Option<Topic> {
         ),
         (
             Topic::Processor,
-            // "Qual o meu processador" asks for the model, which the assistant
-            // already knows.
             has(&["processador", "cpu"])
                 && has(&[
                     "uso", "usando", "usado", "como", "quanto", "esta", "ta", "status",
@@ -401,7 +359,6 @@ fn power(text: &str) -> Option<PowerAction> {
     .find_map(|(rule, action)| rule.is_match(text).then_some(action))
 }
 
-/// Words that tell a file from an application.
 const ITEM: &str = r"(?:arquivo|documento|pasta|pdf|planilha|foto|imagem|video|audio|apresentacao)";
 
 fn file(text: &str) -> Option<Command> {
@@ -446,7 +403,6 @@ fn file(text: &str) -> Option<Command> {
     (!ELSEWHERE.is_match(&query)).then_some(Command::FindFile { query })
 }
 
-/// "Renomeia o arquivo nota para Lista de Compras"
 fn rename(request: &str) -> Option<Command> {
     rule!(
         RENAME,
@@ -473,7 +429,6 @@ fn program(text: &str) -> Option<Command> {
         r"^(?:(?:desinstala|desinstale|desinstalar) (?:o |a )?(?:(?:programa|aplicativo|pacote|app) )?|(?:remove|remova|remover) (?:o )?(?:programa|aplicativo|pacote|app) )(?P<q>.+)$"
     );
     let found = |rule: &Regex| rule.captures(text).map(|found| found["q"].to_owned());
-    // Longer than this, it is an explanation and not a name.
     let name = |rule| found(rule).filter(|name| name.split(' ').count() <= 4);
     if let Some(query) = found(&RUN) {
         return Some(Command::RunFile { query });
@@ -689,7 +644,6 @@ mod tests {
         ]);
     }
 
-    /// Acting on these would do something the user did not ask for.
     #[test]
     fn everything_else_is_left_to_the_model() {
         for request in [

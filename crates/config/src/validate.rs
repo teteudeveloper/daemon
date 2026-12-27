@@ -9,7 +9,6 @@ use url::{Host, Url};
 
 use crate::{Config, Problem, schema::is_supertonic};
 
-/// Hard ceiling of tool calls per request, set by the specification.
 const MAX_TOOL_CALLS: u64 = 6;
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
@@ -20,7 +19,6 @@ pub(crate) fn check(config: &Config) -> Vec<Problem> {
     check_stt(config, &mut problems);
     check_tts(config, &mut problems);
     check_llm(config, &mut problems);
-    // Lower ones are reserved for the system.
     problems.range("remote.port", config.remote.port, 1_024..=65_535);
     check_security(config, &mut problems);
     if !CORNERS.contains(&config.indicator.corner.as_str()) {
@@ -68,8 +66,12 @@ fn check_assistant(config: &Config, problems: &mut Problems) {
     {
         problems.add("assistant.aliases", format!("cada variação {NAME_RULE}"));
     }
-    if assistant.address_user_as.trim().is_empty() {
-        problems.add("assistant.address_user_as", "não pode ficar vazio");
+    if !assistant
+        .address_user_as
+        .chars()
+        .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '.' | '\''))
+    {
+        problems.add("assistant.address_user_as", "só pode ter letras e espaços");
     }
     let language = Language::from_tag(&assistant.default_language);
     if !config
@@ -106,7 +108,6 @@ fn is_speakable_name(name: &str) -> bool {
 
 fn check_wake(config: &Config, problems: &mut Problems) {
     let threshold = config.wake.similarity_threshold;
-    // Zero would accept any word as the name. NaN fails both comparisons.
     if !(0.0..=1.0).contains(&threshold) || threshold == 0.0 {
         problems.add(
             "wake.similarity_threshold",
@@ -125,7 +126,6 @@ fn check_stt(config: &Config, problems: &mut Problems) {
         ("stt.wake_model", &config.stt.wake_model),
         ("stt.main_model", &config.stt.main_model),
     ] {
-        // The name becomes part of a file name, so it cannot carry a path.
         let valid = !model.is_empty()
             && !model.starts_with('.')
             && model
@@ -148,7 +148,6 @@ fn check_tts(config: &Config, problems: &mut Problems) {
     problems.range("tts.steps", config.tts.steps, 2..=30);
     for (tag, voice) in &config.tts.voices {
         let field = format!("tts.voices.{tag}");
-        // Kokoro names voices as language letter, gender letter, underscore, name.
         let prefixes: &[char] = match Language::from_tag(tag) {
             Language::Portuguese => &['p'],
             Language::English => &['a', 'b'],
@@ -159,7 +158,6 @@ fn check_tts(config: &Config, problems: &mut Problems) {
                 continue;
             }
         };
-        // Several voices can be mixed.
         let well_formed = voice.split('+').all(|part| {
             part.split_once('_').is_some_and(|(prefix, name)| {
                 prefix.len() == 2
@@ -168,7 +166,6 @@ fn check_tts(config: &Config, problems: &mut Problems) {
                     && name.chars().all(|c| c.is_ascii_alphanumeric())
             })
         });
-        // The ones from Supertonic speak every language.
         let is_known = is_supertonic(voice) || (well_formed && voice.starts_with(prefixes));
         if !is_known {
             problems.add(field, format!("\"{voice}\" não é uma voz desse idioma"));
@@ -190,7 +187,6 @@ fn check_llm(config: &Config, problems: &mut Problems) {
     );
 }
 
-/// Conversations must not leave this computer, so only loopback is accepted.
 fn check_local_endpoint(endpoint: &str) -> Result<(), String> {
     let url =
         Url::parse(endpoint).map_err(|_| format!("\"{endpoint}\" não é um endereço válido"))?;

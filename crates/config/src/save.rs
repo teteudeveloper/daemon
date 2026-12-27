@@ -8,10 +8,10 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use daemon_domain::normalize::Pronunciations;
 
-use crate::{Config, ConfigError, parse_pronunciations, pronunciation::SECTION, read_file};
+use crate::{
+    Config, ConfigError, DEFAULT_CONFIG, parse_pronunciations, pronunciation::SECTION, read_file,
+};
 
-/// Changes the assistant's name in the user's file, keeping everything else,
-/// comments included. The old spelling variations no longer apply and are cleared.
 pub fn save_assistant_name(path: &Path, name: &str) -> Result<Config, ConfigError> {
     let mut document = open(path)?;
     let assistant = document
@@ -21,13 +21,42 @@ pub fn save_assistant_name(path: &Path, name: &str) -> Result<Config, ConfigErro
     assistant["aliases"] = value(toml_edit::Array::new());
 
     let text = document.to_string();
-    // Never replaces a working file with one that would be refused later.
     let config = Config::parse(&text)?;
     write(path, &text)?;
     Ok(config)
 }
 
-/// Adds or replaces a term in the user's dictionary, and returns it complete.
+pub fn save_setting(path: &Path, key: &str, text: &str) -> Result<Config, ConfigError> {
+    let unknown = || ConfigError::Syntax(format!("\"{key}\" não é uma opção; use seção.opção"));
+    let (section, option) = key.split_once('.').ok_or_else(unknown)?;
+    let mut document = open(path)?;
+    let mut item = value(text);
+    if !DEFAULT_CONFIG
+        .parse::<DocumentMut>()
+        .ok()
+        .and_then(|defaults| defaults.get(section)?.get(option).cloned())
+        .ok_or_else(unknown)?
+        .is_str()
+    {
+        item = format!("value = {text}")
+            .parse::<DocumentMut>()
+            .map_err(|_| {
+                ConfigError::Syntax(format!("\"{text}\" não é um valor válido para {key}"))
+            })?
+            .remove("value")
+            .ok_or_else(unknown)?;
+    }
+    let table = document
+        .entry(section)
+        .or_insert_with(|| Item::Table(Table::new()));
+    table[option] = item;
+
+    let text = document.to_string();
+    let config = Config::parse(&text)?;
+    write(path, &text)?;
+    Ok(config)
+}
+
 pub fn save_pronunciation(
     path: &Path,
     term: &str,
@@ -38,7 +67,6 @@ pub fn save_pronunciation(
         .entry(SECTION)
         .or_insert_with(|| Item::Table(Table::new()));
     if let Some(terms) = section.as_table_like_mut() {
-        // Terms ignore the case, so another spelling would compete with this one.
         let same: Vec<String> = terms
             .iter()
             .map(|(known, _)| known.to_owned())
@@ -72,9 +100,7 @@ fn write(path: &Path, text: &str) -> Result<(), ConfigError> {
     })
 }
 
-/// Writes to a neighbour file first, so a crash cannot leave half a file behind.
 fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    // The file may be a link into a dotfiles repository; the link must survive.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     if let Some(directory) = target.parent() {
         fs::create_dir_all(directory)?;
@@ -113,6 +139,26 @@ mod tests {
         assert!(saved.contains("# meu arquivo") && saved.contains("speed = 1.2 # rápido"));
 
         assert!(save_assistant_name(&file, "1").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn settings_are_checked_before_being_written() {
+        let file = temporary_file("setting");
+        save_setting(&file, "assistant.address_user_as", "senhora Ana").unwrap();
+        let config = save_setting(&file, "remote.enabled", "true").unwrap();
+        assert!(config.remote.enabled);
+        assert_eq!(config.assistant.vocative(), ", senhora Ana");
+        let saved = fs::read_to_string(&file).unwrap();
+        for (key, text) in [
+            ("remote.enabled", "talvez"),
+            ("remote.port", "1"),
+            ("nada", "1"),
+            ("tts.nada", "1"),
+        ] {
+            assert!(save_setting(&file, key, text).is_err(), "{key}");
+        }
         assert_eq!(fs::read_to_string(&file).unwrap(), saved);
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }

@@ -15,17 +15,14 @@ use crate::{choice, invalid, parse, unverified, verified};
 const SERVICE: &str = "org.freedesktop.login1";
 const MANAGER_PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
-/// Always the user who is asking, whatever the session this service runs in.
 const USER_PATH: &str = "/org/freedesktop/login1/user/self";
 const USER: &str = "org.freedesktop.login1.User";
 const SESSION: &str = "org.freedesktop.login1.Session";
 const LOCKING: Duration = Duration::from_secs(4);
 const POLL: Duration = Duration::from_millis(200);
 
-/// Locks the screen and controls the power, through `systemd-logind`.
 #[derive(Debug, Default)]
 pub struct Power {
-    /// Replaces the system bus, so that tests cannot turn the computer off.
     connection: Option<Connection>,
 }
 
@@ -69,7 +66,6 @@ impl Power {
             .destination(SERVICE)
             .path(path)
             .interface(SESSION)
-            // The desktop may change the state without announcing it.
             .cache_properties(CacheProperties::No)
             .build()
             .await
@@ -94,7 +90,6 @@ impl Power {
         let (check, method, summary) = match action {
             Action::Reboot => ("CanReboot", "Reboot", "Reiniciando."),
             Action::PowerOff => ("CanPowerOff", "PowerOff", "Desligando."),
-            // An answer now would only be heard when the computer wakes up.
             _ => ("CanSuspend", "Suspend", ""),
         };
         let connection = self.connect().await?;
@@ -107,7 +102,6 @@ impl Power {
                 "o sistema não permite isso agora".to_owned(),
             ));
         }
-        // When needed, the password is requested by a window of the system.
         let interactive = true;
         manager
             .call_method(method, &interactive)
@@ -240,7 +234,6 @@ mod tests {
         }
     }
 
-    /// Both ends of a private connection: no bus, and no real logind, is involved.
     async fn fake(able: &'static str, obeys: bool) -> (Power, Log, Connection) {
         let log = Log::default();
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();

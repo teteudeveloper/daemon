@@ -32,17 +32,11 @@ use crate::{
 const BUFFER_SECONDS: usize = 2;
 const POLL: Duration = Duration::from_millis(20);
 const RETRY: Duration = Duration::from_secs(2);
-/// A microphone that delivers nothing for this long is considered lost.
 const STALLED: Duration = Duration::from_secs(3);
-/// After speaking, for how long the echo is still cancelled. It takes some
-/// processing, so it is not kept when the conversation is over.
 const CONVERSATION: Duration = Duration::from_secs(12);
-/// Between attempts to cancel the echo, after a failure.
 const ECHO_RETRY: Duration = Duration::from_secs(60);
-/// Events waiting for the orchestrator.
 const QUEUE: usize = 32;
 
-/// Listens from a thread of its own and reports speech.
 #[derive(Debug)]
 pub struct Microphone {
     controls: Arc<Controls>,
@@ -53,17 +47,12 @@ struct Controls {
     mode: AtomicU8,
     discarded: Mutex<Vec<UtteranceId>>,
     concluded: Mutex<Vec<(UtteranceId, Duration)>>,
-    /// The bits of a number from 0 to 1.
     level: AtomicU32,
-    /// Milliseconds of silence that end an utterance.
     patience: AtomicU32,
     closed: AtomicBool,
 }
 
 impl Microphone {
-    /// Loads the voice detector and starts listening. The microphone itself may
-    /// be missing: it is used as soon as it appears. `runtime` is where
-    /// temporary files go.
     pub fn start(
         environment: Environment,
         vad_model: PathBuf,
@@ -155,13 +144,10 @@ struct Listener {
     segmenter: Segmenter,
     events: mpsc::Sender<SpeechEvent>,
     runtime: PathBuf,
-    /// When the assistant was last speaking or busy.
     overheard: Option<Instant>,
-    /// When cancelling the echo last failed.
     echo_failed: Option<Instant>,
 }
 
-/// The orchestrator is gone, so there is nobody left to listen for.
 struct Closed;
 
 impl Listener {
@@ -171,7 +157,6 @@ impl Listener {
         while !self.controls.closed.load(Ordering::Acquire) {
             if self.is_mode(InputMode::Released) {
                 input = None;
-                // The person turned it off after talking, not to be ignored.
                 for event in self.segmenter.finish() {
                     if self.send(event).is_err() {
                         return;
@@ -189,7 +174,6 @@ impl Listener {
                         input = Some(opened);
                     }
                     Err(error) => {
-                        // Once per outage, or the log would fill up.
                         if !failing {
                             warn!(%error, "microphone unavailable, will keep trying");
                             failing = true;
@@ -227,8 +211,6 @@ impl Listener {
         self.controls.mode.load(Ordering::Acquire) == encode(mode)
     }
 
-    /// Another way of listening, when the current one is not the best for what
-    /// the assistant is doing.
     fn better_than(&mut self, current: &Input) -> Option<Input> {
         if self.is_mode(InputMode::Overhearing) {
             let failed = self
@@ -253,7 +235,6 @@ impl Listener {
             .overheard
             .is_none_or(|moment| moment.elapsed() > CONVERSATION);
         if current.echo.is_some() && over && self.segmenter.is_idle() {
-            // When it fails, the current one still works.
             return Input::open().ok();
         }
         None
@@ -320,11 +301,8 @@ impl Listener {
     }
 }
 
-/// An open microphone, delivering 16 kHz frames.
 struct Input {
-    /// Keeps the device recording for as long as it exists.
     _stream: Option<Stream>,
-    /// Used instead of the device, while the assistant speaks.
     echo: Option<EchoCanceller>,
     queue: Consumer<f32>,
     resampler: StreamResampler,
@@ -403,7 +381,6 @@ impl Input {
     }
 }
 
-/// From 0, a quiet room, to 1, someone talking close to the microphone.
 fn loudness(frame: &[f32]) -> f32 {
     const QUIET: f32 = -50.0;
     const LOUD: f32 = -18.0;
@@ -421,7 +398,6 @@ fn choose_config(device: &Device) -> Result<SupportedStreamConfig, AudioError> {
                 && matches!(range.sample_format(), SampleFormat::F32 | SampleFormat::I16)
         })
         .filter_map(|range| range.try_with_sample_rate(SAMPLE_RATE))
-        // Mono first: the system knows how to mix the channels of its devices.
         .min_by_key(|config| {
             (
                 config.channels(),
@@ -450,11 +426,9 @@ where
     device
         .build_input_stream(
             config.config(),
-            // Real-time thread: no allocation, locking, logging or I/O in here.
             move |data: &[T], _: &_| {
                 for frame in data.chunks_exact(channels) {
                     let sum: f32 = frame.iter().map(|s| f32::from_sample_(*s)).sum();
-                    // A full buffer means nobody is reading; dropping is all we can do.
                     let _ = samples.push(sum * scale);
                 }
             },

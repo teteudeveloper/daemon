@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Downloads the models Daemon uses and checks the integrity of each file.
-# Safe to run again: intact files are not downloaded twice.
 set -euo pipefail
 
 readonly KOKORO="https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231"

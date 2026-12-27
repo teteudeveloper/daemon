@@ -1,11 +1,7 @@
-//! Recognizes passwords, tokens, keys and card numbers, so that they are never
-//! written to disk. It prefers seeing too many than missing one.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Invariant: the patterns are literals exercised by the tests below.
 #[expect(clippy::expect_used)]
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("fixed pattern must be valid")
@@ -25,13 +21,10 @@ static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Replaces whatever looks like a secret.
 pub fn mask(text: &str) -> String {
     SECRET.replace_all(text, "[oculto]").into_owned()
 }
 
-/// Whether a sentence seems to reveal a secret. Wider than [`mask`], since
-/// people say "a senha do banco é tal", and refusing to keep it costs little.
 pub fn reveals_secret(text: &str) -> bool {
     static SPOKEN: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -46,7 +39,6 @@ pub fn reveals_secret(text: &str) -> bool {
     SECRET.is_match(text) || SPOKEN.is_match(text) || has_card_number(text)
 }
 
-/// Thirteen to nineteen digits, possibly spaced, with a valid check digit.
 fn has_card_number(text: &str) -> bool {
     static DIGITS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\d(?:[ .-]?\d){12,18}"));
     DIGITS.find_iter(text).any(|found| {

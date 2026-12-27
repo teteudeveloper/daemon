@@ -31,24 +31,16 @@ use crate::{
 };
 
 const COOKIE: &str = "daemon_key";
-/// Half a year.
 const COOKIE_LASTS: u64 = 180 * 24 * 60 * 60;
 const SAMPLE_RATE: u32 = 16_000;
-/// Two minutes of speech, at two bytes for each sample.
 const MAX_SPEECH: usize = SAMPLE_RATE as usize * 2 * 120;
 const MAX_TEXT: usize = 2_000;
-/// Pieces of an answer waiting for a slow network.
 const PIECES: usize = 64;
-/// For the assistant to finish what it is doing for someone else.
 const BUSY: Duration = Duration::from_secs(20);
-/// Sent by the page. Other sites cannot send it without permission.
 const OWN_HEADER: &str = "x-daemon";
-/// Marks what completes a request that was still being thought about.
 const CONTINUES: &str = "x-continues";
-/// The computer may change networks, or only get one after starting.
 const ADDRESS_CHECK: Duration = Duration::from_secs(30);
 
-/// What the server needs from the service.
 #[derive(Debug, Clone)]
 pub struct Remote {
     pub access: Access,
@@ -66,7 +58,6 @@ struct Context {
 
 type Shared = State<Arc<Context>>;
 
-/// Ready to receive connections.
 #[derive(Debug)]
 pub struct Server {
     listener: std::net::TcpListener,
@@ -109,7 +100,6 @@ impl Server {
     }
 }
 
-/// Keeps the certificate valid for the address of the moment.
 async fn follow_address(
     tls: RustlsConfig,
     certificates: Certificates,
@@ -242,7 +232,6 @@ fn router(remote: Remote) -> Router {
         .with_state(context)
 }
 
-/// Public by nature: it is what a device needs to recognize this computer.
 async fn authority(State(context): Shared) -> Response {
     match Certificates::new(context.remote.access.directory()).authority() {
         Ok(certificate) => (
@@ -271,8 +260,6 @@ fn refuse(status: StatusCode, reason: &str) -> Response {
     (status, Json(json!({ "error": reason }))).into_response()
 }
 
-/// Whatever comes from outside the network, or was made by another site, does
-/// not even get to know what is here.
 async fn only_local(State(context): Shared, request: Request, next: Next) -> Response {
     let is_near = request
         .extensions()
@@ -342,14 +329,12 @@ async fn pair(State(context): Shared, Json(pairing): Json<Pairing>) -> Response 
         }
         Err(error) => {
             warn!("a device could not be paired");
-            // Slows down whoever is guessing.
             tokio::time::sleep(Duration::from_secs(1)).await;
             refuse(StatusCode::FORBIDDEN, &error.to_string())
         }
     }
 }
 
-/// Nobody should get in without the user noticing.
 fn announce(name: &str) {
     let name: String = name
         .chars()
@@ -385,8 +370,6 @@ async fn stop(State(context): Shared) -> Response {
     control(&context, ControlCommand::Stop).await
 }
 
-/// Receives speech or text, and sends the answer while it is being made, one
-/// piece in each line.
 async fn ask(State(context): Shared, headers: HeaderMap, body: Bytes) -> Response {
     let is_text = headers
         .get(header::CONTENT_TYPE)

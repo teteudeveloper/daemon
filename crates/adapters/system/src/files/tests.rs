@@ -9,7 +9,6 @@ use crate::{
     testing::{run, summary},
 };
 
-/// A home folder of its own, removed at the end.
 struct Home(PathBuf);
 
 impl Home {
@@ -20,7 +19,6 @@ impl Home {
         Self(fs::canonicalize(path).unwrap())
     }
 
-    /// Creates a file, older the later it is created.
     fn file(&self, name: &str, age: u64) -> PathBuf {
         let path = self.0.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -140,7 +138,6 @@ async fn only_files_that_may_run_need_confirmation() {
         let resolved = tool.resolve(args(query)).await.unwrap();
         assert!(matches!(tool.assess(&resolved), Risk::Confirm { .. }));
     }
-    // Arguments that skipped the resolution are not accepted.
     assert!(matches!(
         tool.assess(&args("lista")),
         Risk::Forbidden { .. }
@@ -193,7 +190,6 @@ fn an_item_replaced_after_the_question_is_left_alone() {
     let path = home.file("nota.txt", 1);
     let item = Item::new(path.clone()).unwrap();
     item.check(&home.boundaries()).unwrap();
-    // The first file is kept, or its number could be given to the second.
     fs::rename(&path, home.0.join("outra.txt")).unwrap();
     home.file("nota.txt", 1);
     assert!(matches!(

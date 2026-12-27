@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Removes Daemon. With --purge, it also removes models, settings and memories
-# without asking.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# shellcheck source=scripts/locations.sh
 source scripts/locations.sh
 
 purge=false

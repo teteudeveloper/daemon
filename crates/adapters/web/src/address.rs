@@ -1,11 +1,8 @@
-//! Who may connect, and where to find this computer.
-
 use std::{
     fs,
     net::{IpAddr, Ipv4Addr, UdpSocket},
 };
 
-/// Whether an address belongs to the same network, and not to the internet.
 pub(crate) fn is_local(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => {
@@ -22,8 +19,6 @@ pub(crate) fn is_local(address: IpAddr) -> bool {
     }
 }
 
-/// Whether a request was made to this computer by its own name or number.
-/// Otherwise, any site could point its name here and use the page.
 pub(crate) fn is_ours(host: &str, name: &str) -> bool {
     let host = host.to_ascii_lowercase();
     if let Some((inside, _)) = host.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
@@ -36,9 +31,7 @@ pub(crate) fn is_ours(host: &str, name: &str) -> bool {
         || (!name.is_empty() && (host == name || host == format!("{name}.local")))
 }
 
-/// The address other devices should use.
 pub(crate) fn of_this_computer() -> Option<Ipv4Addr> {
-    // Choosing a route sends nothing.
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
     match socket.local_addr().ok()?.ip() {

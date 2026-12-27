@@ -1,4 +1,4 @@
-//! The instructions that give the model its personality.
+use daemon_domain::text::fold;
 
 const TEMPLATE: &str = include_str!("../../../../config/prompts/system.md");
 
@@ -6,33 +6,41 @@ const TEMPLATE: &str = include_str!("../../../../config/prompts/system.md");
 pub struct Context<'a> {
     pub name: &'a str,
     pub user: &'a str,
-    /// How it speaks of itself, to match the voice.
     pub is_feminine: bool,
     pub language: &'a str,
-    /// Without the time: any change makes the model read everything again, and
-    /// the exact time comes from a tool.
     pub date: &'a str,
-    /// Whether it can search the web.
     pub online: bool,
     pub background: &'a Background,
 }
 
-/// What the assistant knows from the start, and does not change while it runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Background {
-    /// In the user's own words.
     pub profile: String,
     pub computer: String,
     pub programs: Vec<String>,
 }
 
-/// The model has little room, and the conversation needs most of it.
 const MAX_PROFILE: usize = 3_000;
 
 const ONLINE: &str = "- Para o que é recente ou muda (notícias, preços, cotações, esportes, versões, lançamentos, cargos) e para fatos de que você não tem certeza, use web_search antes de responder. Para o tempo, use weather. Nunca responda essas coisas de memória.
 - Com os resultados, responda direto o que ele perguntou, com o número, o nome ou a data. Prefira o mais recente. Se eles não responderem, diga que não encontrou.
 - Na pesquisa, escreva só o assunto: nunca o nome dele nem dados pessoais.";
 const OFFLINE: &str = "- Você não acessa a internet: não ofereça pesquisar.";
+
+pub fn introduction(user: &str, is_feminine: bool) -> String {
+    let the = if is_feminine { "a" } else { "o" };
+    if user.trim().is_empty() {
+        return format!("Sou {the} assistente pessoal deste computador.");
+    }
+    let folded = fold(user);
+    let first = folded.split(' ').next().unwrap_or_default();
+    let of = if ["senhora", "dona", "doutora"].contains(&first) {
+        "da"
+    } else {
+        "do"
+    };
+    format!("Sou {the} assistente pessoal {of} {user}.")
+}
 
 fn or_unknown(text: &str) -> &str {
     if text.is_empty() {
@@ -51,6 +59,15 @@ pub fn system(context: &Context<'_>) -> String {
         .chars()
         .take(MAX_PROFILE)
         .collect();
+    let introduction = introduction(context.user, context.is_feminine);
+    let form_of_address = if context.user.trim().is_empty() {
+        "Você não sabe o nome dele: não invente um nem use tratamentos.".to_owned()
+    } else {
+        format!(
+            "Chame-o de \"{}\" só de vez em quando, nunca em toda resposta.",
+            context.user
+        )
+    };
     let programs = background.programs.join(", ");
     for (field, value) in [
         ("{{nome}}", context.name),
@@ -63,7 +80,8 @@ pub fn system(context: &Context<'_>) -> String {
                 "masculino"
             },
         ),
-        ("{{tratamento}}", context.user),
+        ("{{apresentacao}}", &introduction),
+        ("{{tratamento}}", &form_of_address),
         ("{{idioma_resposta}}", context.language),
         (
             "{{internet}}",
@@ -72,7 +90,6 @@ pub fn system(context: &Context<'_>) -> String {
         ("{{data}}", context.date),
         ("{{computador}}", or_unknown(background.computer.trim())),
         ("{{programas}}", or_unknown(&programs)),
-        // Last, so that nothing written there is taken for a field.
         ("{{perfil}}", or_unknown(&profile)),
     ] {
         text = text.replace(field, value);
@@ -102,7 +119,25 @@ mod tests {
         assert!(text.contains("Jarvis") && text.contains("senhora Ana"));
         assert!(text.contains("Spotify, Steam") && text.contains("- Modelo: X"));
         assert!(text.contains("web_search"));
-        // The profile is kept as written.
         assert_eq!(text.matches("{{").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn the_introduction_follows_the_title() {
+        for (user, is_feminine, expected) in [
+            (
+                "senhora Ana",
+                true,
+                "Sou a assistente pessoal da senhora Ana.",
+            ),
+            (
+                "senhor Carlos",
+                false,
+                "Sou o assistente pessoal do senhor Carlos.",
+            ),
+            ("", true, "Sou a assistente pessoal deste computador."),
+        ] {
+            assert_eq!(introduction(user, is_feminine), expected);
+        }
     }
 }

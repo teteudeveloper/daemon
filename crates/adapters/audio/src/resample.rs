@@ -4,7 +4,6 @@ use rubato::{Fft, FixedSync, Resampler};
 
 const CHUNK: usize = 1024;
 
-/// Converts a whole clip to the sample rate of the device.
 pub(crate) fn resample(clip: &AudioClip, target: u32) -> Result<Vec<f32>, AudioError> {
     let samples = clip.samples();
     if clip.sample_rate() == target || samples.is_empty() {
@@ -21,9 +20,7 @@ fn convert(samples: &[f32], from: u32, to: u32) -> Result<Vec<f32>, Box<dyn std:
     Ok(output.take_data())
 }
 
-/// Converts a continuous stream, block by block.
 pub(crate) struct StreamResampler {
-    /// Absent when the rates are already equal.
     fft: Option<Fft<f32>>,
     pending: Vec<f32>,
 }
@@ -56,7 +53,6 @@ impl StreamResampler {
                 break;
             };
             consumed += needed;
-            // The block has the exact size requested, so neither step can fail.
             if let Ok(input) = InterleavedSlice::new(block, 1, needed)
                 && let Ok(converted) = fft.process(&input, None)
             {

@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# Installs Daemon for the current user, without root. Safe to run again: it
-# also updates an existing installation.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# shellcheck source=scripts/locations.sh
 source scripts/locations.sh
 
 if ((EUID == 0)); then
@@ -16,9 +13,7 @@ missing=()
 needs() {
     command -v "$1" >/dev/null || missing+=("$1")
 }
-# To compile.
 for program in cargo cmake clang glslc pkg-config curl; do needs "$program"; done
-# To run.
 for program in espeak-ng pipewire pw-record wpctl gio setpriv systemd-run notify-send xdg-open; do
     needs "$program"
 done
@@ -33,7 +28,6 @@ if ((${#missing[@]})); then
 fi
 
 echo "==> Compilando (a primeira vez leva vários minutos)"
-# Whisper uses a lot of memory to compile, so not every core is used.
 memory="$(awk '/^MemAvailable/ { print int($2 / 1024 / 1024) }' /proc/meminfo)"
 jobs=$((memory > 1 ? memory : 1))
 ((jobs > $(nproc))) && jobs="$(nproc)"
@@ -53,7 +47,6 @@ install -Dm644 packaging/daemon.svg "$ICON"
 mkdir -p "$(dirname "$DESKTOP")"
 sed "s|@BIN@|$BIN|" packaging/daemon.desktop >"$DESKTOP"
 refresh_icons
-# Only where COSMIC has the same plugin, and never over one the user made.
 if [[ -x "$COSMIC_LAUNCHER/desktop-entries" && -f "$COSMIC_LAUNCHER/plugin.ron" ]] &&
     { [[ ! -e "$LAUNCHER" ]] || grep -qs Daemon "$LAUNCHER/desktop-entries"; }; then
     install -Dm755 -t "$LAUNCHER" packaging/launcher/desktop-entries

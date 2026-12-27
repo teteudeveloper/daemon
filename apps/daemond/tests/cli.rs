@@ -1,5 +1,3 @@
-//! Runs the real binary against configuration files on disk.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -15,7 +13,6 @@ fn daemond(home: &Path, args: &[&str]) -> Output {
         .unwrap_or_else(|error| panic!("could not run daemond: {error}"))
 }
 
-/// An empty home for each test, inside Cargo's own temporary directory.
 fn empty_home(test: &str) -> PathBuf {
     let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
     let _ = fs::remove_dir_all(&home);

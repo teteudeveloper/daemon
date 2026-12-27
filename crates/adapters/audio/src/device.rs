@@ -11,17 +11,11 @@ use daemon_domain::audio::AudioError;
 use rtrb::{Consumer, Producer, RingBuffer};
 use tracing::{debug, warn};
 
-/// Audio kept ahead of the device. Long enough to absorb scheduling delays, and
-/// irrelevant to interruptions, which discard it.
 const BUFFER_MILLIS: usize = 400;
-/// The volume while someone talks over the assistant.
 const DUCKED: f32 = 0.25;
-/// How much the volume changes at each sample, slowly enough not to click.
 const FADE: f32 = 0.0005;
 
-/// An open stream on the default output, fed through a lock-free buffer.
 pub(crate) struct Output {
-    /// Keeps the device playing for as long as it exists.
     _stream: Stream,
     pub samples: Producer<f32>,
     pub sample_rate: u32,
@@ -35,7 +29,6 @@ struct Signals {
 }
 
 impl Output {
-    /// `ducked` says when to play quietly.
     pub fn open(preferred_rate: u32, ducked: &Arc<AtomicBool>) -> Result<Self, AudioError> {
         let device = cpal::default_host()
             .default_output_device()
@@ -73,18 +66,15 @@ impl Output {
         self.samples.slots() == self.samples.buffer().capacity()
     }
 
-    /// Makes the device drop everything still buffered.
     pub fn discard(&self) {
         self.signals.discard.store(true, Ordering::Release);
     }
 
-    /// The device acknowledges by clearing the request.
     pub fn is_discarding(&self) -> bool {
         self.signals.discard.load(Ordering::Acquire)
     }
 }
 
-/// Prefers a format the voice can be sent in without conversion.
 fn choose_config(device: &Device, rate: u32) -> Result<SupportedStreamConfig, AudioError> {
     let exact = device
         .supported_output_configs()
@@ -121,7 +111,6 @@ fn build<T: SizedSample + FromSample<f32>>(
     device
         .build_output_stream(
             config.config(),
-            // Real-time thread: no allocation, locking, logging or I/O in here.
             move |data: &mut [T], _: &_| {
                 if in_callback.discard.load(Ordering::Acquire) {
                     while queue.pop().is_ok() {}
@@ -150,7 +139,6 @@ fn build<T: SizedSample + FromSample<f32>>(
         .map_err(no_output)
 }
 
-/// Some reports need no action: the stream keeps working.
 pub(crate) fn is_notice(error: &cpal::Error) -> bool {
     matches!(
         error.kind(),

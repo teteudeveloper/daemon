@@ -1,10 +1,3 @@
-//! Browsers only let a page use the microphone over an encrypted connection.
-//!
-//! No public authority vouches for a computer at home, so this one has its own.
-//! A device that installs it stops showing warnings. It can only vouch for
-//! addresses in private networks: even if its key were stolen, it would be of no
-//! use to imitate a site.
-
 use std::{
     fs, io,
     net::{IpAddr, Ipv4Addr},
@@ -26,7 +19,6 @@ use time::{Duration, OffsetDateTime};
 use crate::{access::write_private, address};
 
 const AUTHORITY_LASTS: Duration = Duration::days(3650);
-/// Some browsers refuse the ones that last longer.
 const LASTS: Duration = Duration::days(390);
 const RENEWED_AFTER: std::time::Duration = std::time::Duration::from_secs(360 * 24 * 60 * 60);
 
@@ -34,7 +26,6 @@ fn failed(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
     io::Error::other(error)
 }
 
-/// Where the certificates are kept.
 #[derive(Debug, Clone)]
 pub(crate) struct Certificates {
     directory: PathBuf,
@@ -55,8 +46,6 @@ impl Certificates {
         write_private(&self.directory, &self.file(name), text)
     }
 
-    /// What a device installs. The same forever, or it would have to be
-    /// installed again.
     pub fn authority(&self) -> io::Result<CertificateDer<'static>> {
         let file = self.file("authority.pem");
         if !file.exists() || !self.file("authority-key.pem").exists() {
@@ -68,8 +57,6 @@ impl Certificates {
         CertificateDer::from_pem_file(file).map_err(failed)
     }
 
-    /// The identity of this computer at the given address, made again only when
-    /// something changed.
     pub fn server(&self, address: Option<Ipv4Addr>) -> io::Result<ServerConfig> {
         let authority = self.authority()?;
         let (public, private) = (self.file("server.pem"), self.file("server-key.pem"));

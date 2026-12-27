@@ -8,7 +8,6 @@ use daemon_domain::{
 };
 use serde_json::{Value, json};
 
-/// Erases every memory and conversation.
 pub struct ForgetEverythingTool {
     pub memory: Arc<dyn MemoryStore>,
 }

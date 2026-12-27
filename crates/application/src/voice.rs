@@ -12,19 +12,14 @@ use daemon_domain::{
 };
 use tokio::sync::{mpsc, watch};
 
-/// Sentences synthesized ahead of the one being played.
 const AHEAD: usize = 2;
 
-/// Speaks text aloud, from normalization to the speaker.
 pub struct Voice {
     pub normalizer: Normalizer,
     pub tts: Arc<dyn TextToSpeech>,
     pub output: Arc<dyn AudioOutput>,
-    /// The Portuguese one is always there.
     pub voices: HashMap<Language, VoiceId>,
-    /// What was said since the last time it started speaking.
     pub said: Mutex<String>,
-    /// Someone else is talking, so nothing new is said.
     pub yielding: watch::Sender<bool>,
 }
 
@@ -39,12 +34,10 @@ impl Voice {
         self.voices.contains_key(language)
     }
 
-    /// The words already on their way to the speaker.
     pub fn saying(&self) -> String {
         self.words().clone()
     }
 
-    /// Speaks low, and starts no other sentence, while someone else talks.
     pub fn give_way(&self, yielding: bool) {
         self.output.duck(yielding);
         self.yielding.send_replace(yielding);
@@ -54,16 +47,10 @@ impl Voice {
         self.said.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Says something in Portuguese.
-    ///
-    /// Starts with the first sentence while the others are still being
-    /// synthesized, and returns when everything has been heard.
     pub async fn say(&self, raw: &str) -> Result<()> {
         let (sender, texts) = mpsc::channel(1);
-        // Fails early, instead of staying silent.
         self.normalizer.normalize(raw)?;
         let send = async move {
-            // The receiver only leaves early when it has an error to report.
             let _ = sender.send(raw.to_owned()).await;
         };
         tokio::join!(send, self.say_all(texts, &Language::Portuguese))
@@ -71,8 +58,6 @@ impl Voice {
             .map(drop)
     }
 
-    /// Speaks texts as they arrive, until there are no more. Returns whether
-    /// there was anything to say.
     pub async fn say_all(
         &self,
         mut texts: mpsc::Receiver<String>,
@@ -88,11 +73,9 @@ impl Voice {
         let mut first = true;
         let synthesize = async move {
             while let Some(mut raw) = texts.recv().await {
-                // What was written meanwhile is read in the same breath.
                 while !first && let Ok(more) = texts.try_recv() {
                     raw = format!("{raw} {more}");
                 }
-                // Something like a lone emoji leaves nothing to be said.
                 let Ok(text) = self.normalizer.normalize_in(&raw, language) else {
                     continue;
                 };
@@ -103,7 +86,6 @@ impl Voice {
                 }
                 let mut caption = Some(raw);
                 let mut sentences = text.sentences();
-                // The sooner the first words are ready, the sooner it speaks.
                 if first && !sentences.is_empty() {
                     first = false;
                     let rest = SpeakableText::flowing(sentences.split_off(1));
@@ -115,7 +97,6 @@ impl Voice {
                 for sentence in sentences {
                     let clip = self.tts.synthesize(&sentence, voice).await?;
                     if ready.send((caption.take(), clip)).await.is_err() {
-                        // Playback failed, and its error is the one worth reporting.
                         return anyhow::Ok(());
                     }
                 }
@@ -125,7 +106,6 @@ impl Voice {
         let play = async move {
             let mut spoke = false;
             while let Some((caption, clip)) = queue.recv().await {
-                // The sender is part of the voice, so it is always there.
                 let _ = self
                     .yielding
                     .subscribe()
@@ -163,7 +143,6 @@ mod tests {
 
     type Log = Arc<Mutex<Vec<String>>>;
 
-    /// Encodes the sentence number in the clip length, to follow it to the output.
     struct FakeTts(Log);
 
     #[async_trait]
@@ -225,7 +204,6 @@ mod tests {
     #[tokio::test]
     async fn speech_starts_before_everything_is_synthesized() {
         let (voice, log) = voice(false);
-        // Shorter ones would be read together.
         let long = format!("{}fim.", "palavra ".repeat(20));
         voice
             .say(&format!("Uma. {long} {long} {long} 6."))

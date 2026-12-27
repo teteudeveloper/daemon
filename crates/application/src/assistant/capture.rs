@@ -1,5 +1,3 @@
-//! The microphone, as the user left it: on or off.
-
 use std::{
     fs, io,
     path::PathBuf,
@@ -15,14 +13,11 @@ use daemon_ipc::Status;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-/// While it is off, nothing the assistant does turns it on again.
 pub(super) struct Capture {
     input: Arc<dyn AudioInput>,
     status: Arc<watch::Sender<Status>>,
     muted: AtomicBool,
-    /// Someone is talking from another device.
     suspended: AtomicBool,
-    /// Exists while it is off, so that it stays so when the computer restarts.
     file: PathBuf,
 }
 
@@ -56,7 +51,6 @@ impl Capture {
         }
     }
 
-    /// Hears nothing until it is resumed.
     pub fn suspend(&self) {
         self.set_mode(InputMode::Paused);
         self.suspended.store(true, Ordering::Relaxed);
@@ -71,7 +65,6 @@ impl Capture {
         self.input.set_patience(patience);
     }
 
-    /// Ends an utterance after a given silence, from wherever its words are read.
     pub fn conclusion(&self, id: UtteranceId) -> impl FnOnce(Duration) + Send + use<> {
         let input = Arc::clone(&self.input);
         move |after| input.conclude(id, after)
@@ -81,7 +74,6 @@ impl Capture {
         self.input.discard(id);
     }
 
-    /// Only stops hearing: what was already asked is still answered.
     pub fn mute(&self) {
         info!("microphone released");
         self.muted.store(true, Ordering::Relaxed);

@@ -5,7 +5,6 @@ use std::{
 
 use daemon_domain::speech::TtsError;
 
-/// Languages Kokoro speaks, by the first letter of the voice name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Accent {
     American,
@@ -38,10 +37,6 @@ impl Accent {
     }
 }
 
-/// Converts text to phonemes, keeping the punctuation that shapes the intonation.
-///
-/// espeak-ng runs as a separate program because it is licensed under the GPL and
-/// linking it would extend that license to this project.
 pub(crate) fn phonemize(text: &str, accent: Accent) -> Result<String, TtsError> {
     let pieces = split_punctuation(text);
     let words: Vec<String> = pieces
@@ -82,7 +77,6 @@ fn split_punctuation(text: &str) -> Vec<Piece> {
     let flush = |words: &mut String, pieces: &mut Vec<Piece>| {
         let words = std::mem::take(words);
         if words.trim().is_empty() {
-            // A lone space between two marks still separates them.
             if !words.is_empty() {
                 pieces.push(Piece::Mark(' '));
             }
@@ -109,8 +103,6 @@ fn split_punctuation(text: &str) -> Vec<Piece> {
     pieces
 }
 
-/// In Portuguese, espeak-ng names an accented vowel that stands alone: "ô" is read
-/// as "o circunflexo". A silent "h" makes it a word again.
 fn protect_vowels(phrase: &str, accent: Accent) -> String {
     if accent != Accent::Brazilian {
         return phrase.to_owned();
@@ -127,8 +119,6 @@ fn protect_vowels(phrase: &str, accent: Accent) -> String {
         .join(" ")
 }
 
-/// Sends one phrase per line. espeak-ng breaks very long phrases into several
-/// lines; when that happens each phrase is converted on its own.
 fn run_lines(phrases: &[String], accent: Accent) -> Result<Vec<String>, TtsError> {
     if phrases.is_empty() {
         return Ok(Vec::new());
@@ -165,7 +155,6 @@ fn run(input: &str, accent: Accent) -> Result<String, TtsError> {
             }
             _ => failed(&error),
         })?;
-    // Dropping the pipe afterwards signals the end of the input.
     if let Some(mut stdin) = child.stdin.take() {
         writeln!(stdin, "{input}").map_err(|error| failed(&error))?;
     }
@@ -181,8 +170,6 @@ fn failed(error: &io::Error) -> TtsError {
     TtsError::Failed(format!("espeak-ng: {error}"))
 }
 
-/// Maps espeak's notation to the one Kokoro was trained with, following misaki,
-/// the official phonemizer. The order of the replacements matters.
 fn to_kokoro(ipa: &str, accent: Accent) -> String {
     const COMMON: &[(&str, &str)] = &[
         ("a^ɪ", "I"),
@@ -240,7 +227,6 @@ fn to_kokoro(ipa: &str, accent: Accent) -> String {
         .replace('^', "")
 }
 
-/// espeak marks foreign words as in "(en)wɜːd(pt)"; the marks are not phonemes.
 fn without_language_flags(ipa: &str) -> String {
     let mut inside = false;
     ipa.chars()

@@ -1,5 +1,3 @@
-//! Talks to the Ollama server of this computer.
-
 use std::{collections::VecDeque, time::Duration};
 
 use async_trait::async_trait;
@@ -16,19 +14,11 @@ use tokio::sync::Mutex;
 use tracing::warn;
 
 const CONNECT: Duration = Duration::from_secs(2);
-/// Without any news for this long, the server is considered stuck. Loading the
-/// model from a slow disk also has to fit in it.
 const SILENCE: Duration = Duration::from_secs(60);
-/// Holds the instructions, the tools and a few exchanges. More of it takes
-/// memory of the graphics card, which the transcriber also uses.
 const CONTEXT_TOKENS: u32 = 8_192;
-/// About a minute and a half of speech.
 const ANSWER_TOKENS: u32 = 400;
-/// Cut in the middle, a structured answer would be useless.
 const STRUCTURED_TOKENS: u32 = 800;
-/// Added when the model cannot answer without reasoning first.
 const REASONING_TOKENS: u32 = 2_000;
-/// Low, since choosing tools asks for precision and not for creativity.
 const TEMPERATURE: f64 = 0.3;
 const MAX_LINE: usize = 1024 * 1024;
 
@@ -37,17 +27,14 @@ pub struct Ollama {
     client: Client,
     endpoint: String,
     model: String,
-    /// Asked to the server once.
     reasoning: Mutex<Option<Reasoning>>,
 }
 
 impl Ollama {
-    /// How long the server keeps the model in memory after each request.
     pub const KEPT: Duration = Duration::from_secs(30 * 60);
 
     pub fn new(endpoint: &str, model: &str) -> Result<Self, ModelError> {
         let client = Client::builder()
-            // What is said must not leave this computer by any detour.
             .no_proxy()
             .redirect(Policy::none())
             .connect_timeout(CONNECT)
@@ -88,7 +75,6 @@ impl Ollama {
             .json()
             .await
             .map_err(invalid)?;
-        // Ollama also offers models that run on its own servers.
         if !details.remote_host.is_empty() || !details.remote_model.is_empty() {
             return Err(ModelError::Remote(self.model.clone()));
         }
@@ -107,7 +93,6 @@ impl Ollama {
         let think = match self.reasoning().await? {
             Reasoning::Never => false,
             Reasoning::Optional => request.thinking,
-            // Otherwise the reasoning would come mixed with the answer.
             Reasoning::Always => true,
         };
         let tokens = if think {
@@ -138,8 +123,6 @@ impl Ollama {
 #[async_trait]
 impl LanguageModel for Ollama {
     async fn prepare(&self, request: ModelRequest) -> Result<(), ModelError> {
-        // A single word is enough to load the model and read the instructions,
-        // which the server then remembers.
         let response = self.chat(&request, 1).await?;
         response.bytes().await.map(drop).map_err(unavailable)
     }
@@ -170,12 +153,10 @@ impl LanguageModel for Ollama {
     }
 }
 
-/// Whether a model writes its reasoning before the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reasoning {
     Never,
     Optional,
-    /// Asking it not to has no effect.
     Always,
 }
 
@@ -193,8 +174,6 @@ impl Reasoning {
         if !details.capabilities.iter().any(|name| name == "thinking") {
             return Self::Never;
         }
-        // The end of the template is where the answer starts. A block opened
-        // there and left for the model to close cannot be avoided.
         let template = details.template.to_lowercase();
         let answer = template
             .rfind("assistant")
@@ -235,7 +214,6 @@ fn tool(spec: &ToolSpec) -> Value {
     })
 }
 
-/// Splits the answer into lines, each one a JSON object.
 struct Reader {
     response: Response,
     buffer: Vec<u8>,
@@ -276,7 +254,6 @@ impl Reader {
     fn read(&mut self, line: &[u8]) {
         let line: Line = match serde_json::from_slice(line) {
             Ok(line) => line,
-            // The details of the error could quote the answer, which is private.
             Err(_) => return self.fail("linha inválida"),
         };
         if let Some(error) = line.error {
@@ -304,7 +281,6 @@ impl Reader {
     }
 }
 
-/// The reasoning, when there is any, comes in a field that is ignored here.
 #[derive(Debug, Deserialize)]
 struct Line {
     #[serde(default)]
@@ -356,7 +332,6 @@ mod tests {
     const HYBRID: &str = "<|im_start|>assistant\n{{ if not $.Think }}<think>\n\n</think>{{ end }}";
     const REASONS: &str = "{{ .Thinking }}</think>...<|im_start|>assistant\n<think>\n{{ end }}";
 
-    /// Answers each connection with the next response, and keeps the requests.
     async fn server(answers: Vec<String>) -> (Ollama, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -386,7 +361,6 @@ mod tests {
                         }
                     }
                 }
-                // In small pieces, to cut lines and letters in the middle.
                 for piece in answer.as_bytes().chunks(7) {
                     socket.write_all(piece).await.unwrap();
                     socket.flush().await.unwrap();

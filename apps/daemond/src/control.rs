@@ -1,5 +1,3 @@
-//! Lets other programs, such as a keyboard shortcut, control the running service.
-
 use std::{
     fs, io,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -22,13 +20,10 @@ use tracing::warn;
 
 const PATIENCE: Duration = Duration::from_secs(2);
 
-/// Asks how to connect another device. Only from this computer.
 const CONNECT: &str = "connect";
 
-/// Filled when other devices can connect.
 pub type Invite = Arc<OnceLock<(Access, u16)>>;
 
-/// Removes the socket when the service ends.
 #[derive(Debug)]
 pub struct ControlServer(PathBuf);
 
@@ -39,7 +34,6 @@ impl Drop for ControlServer {
 }
 
 impl ControlServer {
-    /// Fails when another instance is already running.
     pub async fn start(
         socket: PathBuf,
         status: watch::Receiver<Status>,
@@ -59,7 +53,6 @@ impl ControlServer {
                 .create(directory)
                 .with_context(|| format!("não foi possível criar {}", directory.display()))?;
         }
-        // Left behind by a crash: nobody answered above.
         match fs::remove_file(&socket) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
@@ -108,7 +101,6 @@ async fn answer(
     let mut reader = BufReader::new(reader.take(MAX_LINE));
     let read = timeout(PATIENCE, reader.read_line(&mut line)).await;
     if line.trim() == WATCH {
-        // Ends when the indicator leaves, which is its right.
         let _ = report(&mut writer, status).await;
         return;
     }
@@ -133,11 +125,9 @@ async fn answer(
         }
         _ => "unknown\n",
     };
-    // The other side may have given up waiting.
     let _ = writer.write_all(reply.as_bytes()).await;
 }
 
-/// Sends the status at every change.
 async fn report(
     writer: &mut (impl AsyncWriteExt + Unpin),
     mut status: watch::Receiver<Status>,
@@ -149,7 +139,6 @@ async fn report(
     }
 }
 
-/// Asks the running service for a way to connect another device.
 pub async fn invitation(socket: &Path) -> Result<Invitation> {
     let mut stream = UnixStream::connect(socket)
         .await
@@ -166,7 +155,6 @@ pub async fn invitation(socket: &Path) -> Result<Invitation> {
     serde_json::from_str(&reply).context("resposta inesperada do serviço")
 }
 
-/// Asks the running service to carry out a command.
 pub async fn send(socket: &Path, command: ControlCommand) -> Result<()> {
     let mut stream = UnixStream::connect(socket)
         .await

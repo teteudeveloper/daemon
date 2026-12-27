@@ -1,5 +1,3 @@
-//! Turns written text into text that can be read aloud. This is the only gate through which text may reach the synthesizer.
-
 mod foreign;
 mod markdown;
 mod measures;
@@ -19,12 +17,6 @@ use crate::{
     text::{collapse_whitespace, is_combining_mark},
 };
 
-/// Text that is safe to synthesize. The field is private and [`Normalizer`] is the
-/// only source, so the compiler keeps raw text away from the voice.
-///
-/// ```compile_fail
-/// let raw = daemon_domain::normalize::SpeakableText("14:30".to_owned());
-/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeakableText(String);
 
@@ -33,7 +25,6 @@ impl SpeakableText {
         &self.0
     }
 
-    /// Splits into sentences, so speech can start before the whole text is ready.
     pub fn sentences(&self) -> Vec<Self> {
         static SENTENCE: LazyLock<Regex> =
             LazyLock::new(|| pattern(r#"[^.!?…]+(?:[.!?…]+["”)]*|$)"#));
@@ -45,8 +36,6 @@ impl SpeakableText {
             .collect()
     }
 
-    /// Joins sentences that fit together. Read as a whole, they sound like
-    /// someone talking, and not like a list.
     pub fn flowing(sentences: Vec<Self>) -> Vec<Self> {
         const LONGEST: usize = 180;
         let mut joined: Vec<Self> = Vec::new();
@@ -62,8 +51,6 @@ impl SpeakableText {
         joined
     }
 
-    /// Splits a long sentence at its first natural pause, so that its beginning
-    /// can be heard while the rest is prepared.
     pub fn opening(self) -> Vec<Self> {
         const LONG: usize = 60;
         const SHORTEST: usize = 15;
@@ -99,7 +86,6 @@ impl Normalizer {
         Self { pronunciations }
     }
 
-    /// The order matters: each step relies on symbols the next ones consume.
     pub fn normalize(&self, raw: &str) -> Result<SpeakableText, NothingToSay> {
         let text = markdown::strip(raw);
         let text = words::shorten_links_and_paths(&text);
@@ -107,7 +93,6 @@ impl Normalizer {
         let text = time::expand(&text);
         let text = measures::expand(&text);
         let text = words::expand(&text);
-        // Again, for words that only exist after expansion, such as "gigabytes".
         let text = self.pronunciations.apply(&text);
         let text = tidy(&text);
         if text.chars().any(char::is_alphabetic) {
@@ -117,8 +102,6 @@ impl Normalizer {
         }
     }
 
-    /// Like [`Normalizer::normalize`], for an answer in another language. The
-    /// user's pronunciations are for the Portuguese voice, so they are left out.
     pub fn normalize_in(
         &self,
         raw: &str,
@@ -132,12 +115,10 @@ impl Normalizer {
     }
 }
 
-/// Drops whatever still cannot be read, such as emojis, and fixes the spacing.
 fn tidy(text: &str) -> String {
     tidy_with(text, |_| false)
 }
 
-/// `keep` lets through what a language reads without help.
 fn tidy_with(text: &str, keep: impl Fn(char) -> bool) -> String {
     static BEFORE_MARK: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s+([,.;:!?…)])"));
     static REPEATED: LazyLock<Regex> =
@@ -161,7 +142,6 @@ fn tidy_with(text: &str, keep: impl Fn(char) -> bool) -> String {
 }
 
 fn is_pronounceable(c: char) -> bool {
-    // Ordinal marks and letter-like symbols count as alphabetic in Unicode.
     let symbol = matches!(c, 'ª' | 'º' | '\u{2100}'..='\u{214F}' | '\u{2460}'..='\u{24FF}');
     (c.is_alphabetic() && !symbol)
         || c.is_whitespace()
@@ -169,10 +149,6 @@ fn is_pronounceable(c: char) -> bool {
         || ".,;:!?¿¡'’\"“”-–—…()".contains(c)
 }
 
-/// Compiles one of the fixed patterns of this module.
-///
-/// Invariant: every pattern is a literal exercised by the tests below, so a
-/// failure here is a programming error that cannot depend on user input.
 #[expect(clippy::expect_used)]
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("fixed pattern must be valid")

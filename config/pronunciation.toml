@@ -1,12 +1,6 @@
-# Como falar nomes próprios e termos estrangeiros em português.
-# À esquerda, o termo escrito; à direita, a forma como deve soar.
-# Para mudar ou acrescentar termos, crie ~/.config/daemon/pronunciation.toml.
-
 ["pt-BR"]
-"Carlos" = "Carlos"
 "Daemon" = "dímon"
 
-# Programas e serviços
 "Linux" = "línucs"
 "Firefox" = "fáier fócs"
 "Chrome" = "crôumi"
@@ -17,7 +11,6 @@
 "Windows" = "uíndous"
 "Visual Studio Code" = "víjual istúdio côudi"
 
-# Termos em inglês
 "Wi-Fi" = "uái fái"
 "Bluetooth" = "blutúfi"
 "e-mail" = "iméil"
@@ -28,7 +21,6 @@
 "playlist" = "pláilist"
 "mouse" = "mause"
 
-# Unidades
 "gigabyte" = "guigabáite"
 "gigabytes" = "guigabáites"
 "megabyte" = "megabáite"

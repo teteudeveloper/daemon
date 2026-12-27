@@ -6,7 +6,6 @@ use futures_util::stream;
 
 use super::*;
 
-/// Gives scripted answers and keeps what it was asked.
 #[derive(Default)]
 struct Script {
     answers: Mutex<VecDeque<Vec<ModelEvent>>>,
@@ -94,7 +93,6 @@ async fn an_empty_promise_is_not_spoken_and_gets_corrected() {
         (progress, said),
         (Progress::Answered, vec!["Abri o contrato.".to_owned()])
     );
-    // The notice reaches the model once, and does not stay in the conversation.
     let requests = script.requests.lock().unwrap();
     let notified = |index: usize| {
         requests[index]

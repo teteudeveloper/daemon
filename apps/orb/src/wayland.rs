@@ -1,5 +1,3 @@
-//! A surface above the windows, through the layer shell.
-
 use std::{
     io::ErrorKind,
     os::fd::{AsFd, BorrowedFd},
@@ -55,7 +53,6 @@ struct State {
     shm: Shm,
     pool: SlotPool,
     pointer: Option<wl_pointer::WlPointer>,
-    /// Exists only while something is shown.
     layer: Option<Shown>,
     scale: u32,
     clicked: Option<Click>,
@@ -65,7 +62,6 @@ struct Shown {
     surface: LayerSurface,
     corner: Corner,
     clickable: bool,
-    /// Nothing can be drawn before the first answer of the compositor.
     ready: bool,
     current: bool,
 }
@@ -187,7 +183,6 @@ impl Stage for Wayland {
             let [screen, _] = wait_for([guard.connection_fd().as_fd(), wake], timeout)?;
             if screen {
                 match guard.read() {
-                    // Part of a message, or one that somebody else read.
                     Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
                     result => {
                         result?;
@@ -248,7 +243,6 @@ impl CompositorHandler for State {
 }
 
 impl LayerShellHandler for State {
-    /// The screen it was on is gone; the next drawing goes to another.
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
         self.layer = None;
     }
@@ -297,7 +291,6 @@ impl SeatHandler for State {
         capability: Capability,
     ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
-            // Without it, there is still the command to listen again.
             self.pointer = self.seats.get_pointer(handle, &seat).ok();
         }
     }

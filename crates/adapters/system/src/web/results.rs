@@ -1,5 +1,3 @@
-//! The services that are asked, all of them open to programs and free of keys.
-
 use std::sync::LazyLock;
 
 use daemon_domain::text::fold;
@@ -11,7 +9,6 @@ use super::text::{pattern, plain};
 
 const LONGEST: usize = 700;
 
-/// Newest first is not guaranteed, so each one carries its date.
 pub(super) fn news(feed: &str) -> Vec<Value> {
     static ITEM: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)<item>(.*?)</item>"));
     ITEM.captures_iter(feed)
@@ -19,7 +16,6 @@ pub(super) fn news(feed: &str) -> Vec<Value> {
             let date = field(&item[1], "pubDate");
             json!({
                 "news": field(&item[1], "title"),
-                // "Fri, 25 Dec 2026 10:55:12 GMT"
                 "date": date.get(5..16).unwrap_or(&date),
             })
         })
@@ -31,7 +27,6 @@ fn field(item: &str, name: &str) -> String {
         .split_once(&format!("<{name}>"))
         .and_then(|(_, rest)| rest.split_once(&format!("</{name}>")))
         .map_or("", |(value, _)| value);
-    // Once for the feed, and once for the page inside it.
     plain(&plain(value))
 }
 
@@ -64,7 +59,6 @@ pub(super) fn encyclopedia(answer: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The pairs that a question about money needs.
 pub(super) fn currencies(query: &str) -> Option<String> {
     let query = fold(query);
     let pairs: Vec<&str> = [
@@ -106,7 +100,6 @@ pub(super) fn rates(answer: &str) -> Vec<Value> {
         .collect()
 }
 
-/// How a program is known there, if the question is about its version.
 pub(super) fn software(query: &str) -> Option<String> {
     let folded = fold(query);
     if !folded
@@ -128,7 +121,6 @@ pub(super) fn software(query: &str) -> Option<String> {
         "docker" => "docker-engine",
         other => other,
     };
-    // It becomes part of an address.
     let is_plain = known.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     (is_plain && !known.is_empty()).then(|| known.to_owned())
 }
@@ -147,7 +139,6 @@ pub(super) fn version(name: &str, answer: &str) -> Vec<Value> {
     })]
 }
 
-/// The subject of a question, without the words that only ask.
 pub(super) fn topic(query: &str) -> String {
     const ASKING: &str = "a o as os e um uma do da de dos das no na nos nas em ao pra para por com \
         que qual quais quem quando onde quanto quantos como sobre me fala fale conta diz diga ver \

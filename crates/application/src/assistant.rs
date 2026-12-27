@@ -54,15 +54,12 @@ use crate::{
 
 use self::{capture::Capture, interruption::Called, requests::note};
 
-/// "Confirmo" is a single word, so there is no long thought to wait for.
 const REPLY_PATIENCE: Duration = Duration::from_millis(700);
 
-/// Everything the assistant puts to work.
 pub struct Parts {
     pub voice: Voice,
     pub stt: Arc<dyn SpeechToText>,
     pub input: Arc<dyn AudioInput>,
-    /// What the input hears.
     pub events: mpsc::Receiver<SpeechEvent>,
     pub model: Arc<dyn LanguageModel>,
     pub memory: Arc<dyn MemoryStore>,
@@ -70,18 +67,12 @@ pub struct Parts {
     pub audit: Arc<dyn AuditTrail>,
     pub config: Config,
     pub config_file: PathBuf,
-    /// The user's pronunciations.
     pub dictionary: PathBuf,
-    /// What the indicator shows.
     pub status: Arc<watch::Sender<Status>>,
-    /// What the indicator, the menu and other programs ask for.
     pub controls: mpsc::Receiver<ControlRequest>,
-    /// What is asked from other devices.
     pub remote: mpsc::Receiver<RemoteRequest>,
     pub background: Background,
-    /// Describes the current date, for the model.
     pub today: fn() -> Result<String, ToolError>,
-    /// Exists while the microphone was turned off by the user.
     pub muted_file: PathBuf,
 }
 
@@ -91,7 +82,6 @@ impl std::fmt::Debug for Parts {
     }
 }
 
-/// Decides what to do with everything that is heard.
 pub struct Assistant {
     voice: Voice,
     stt: Arc<dyn SpeechToText>,
@@ -100,14 +90,10 @@ pub struct Assistant {
     agent: Arc<Agent>,
     history: History,
     memory: Arc<dyn MemoryStore>,
-    /// The last thing kept in this conversation, for "esquece isso".
     last_memory: Option<(MemoryId, String)>,
     resumed: Option<memories::Resumed>,
-    /// The previous conversation, being summarized.
     saving: Option<JoinHandle<()>>,
-    /// Of the current request, and so of its answer.
     language: Language,
-    /// When the model was last used.
     model_used: Option<Instant>,
     tools: HashMap<String, Arc<dyn Tool>>,
     audit: Arc<dyn AuditTrail>,
@@ -118,28 +104,19 @@ pub struct Assistant {
     state: AssistantState,
     status: Arc<watch::Sender<Status>>,
     pending: Option<AwaitingAction>,
-    /// The request that led to the pending question.
     turn: Option<Request>,
-    /// The pending question was already repeated once.
     asked_again: bool,
-    /// Speech in progress.
     heard: Option<Heard>,
-    /// Speech that began earlier answers nothing that was said since.
     listening_since: Instant,
     unnamed_requests: u32,
     controls: mpsc::Receiver<ControlRequest>,
     remote: mpsc::Receiver<RemoteRequest>,
-    /// The current answer, or pending question, is for another device.
     is_remote: bool,
-    /// The current answer was given up.
     hushed: bool,
-    /// Speech that began while the assistant was busy or speaking.
     overlap: Option<Called>,
-    /// A request whose answer had not begun when the person went on talking.
     unanswered: Option<String>,
     background: Background,
     today: fn() -> Result<String, ToolError>,
-    /// See [`SttHint::vocabulary`].
     vocabulary: Arc<str>,
     last_title: Option<Instant>,
     quitting: bool,
@@ -155,19 +132,13 @@ impl std::fmt::Debug for Assistant {
 struct Heard {
     id: UtteranceId,
     at: Instant,
-    /// Addressed to the assistant, by name or as a continuation.
     accepted: bool,
-    /// The assistant was speaking or busy.
     interrupts: bool,
-    /// It began during the last words of the assistant.
     overlaps: bool,
-    /// The name was already looked for at the last pause, and was not there.
     rejected: bool,
-    /// The transcription started at the last pause, in case it was the end.
     draft: Option<Draft>,
 }
 
-/// A transcription in progress, given up when it is no longer needed.
 #[derive(Debug)]
 struct Draft(JoinHandle<Result<Transcript, SttError>>);
 
@@ -177,16 +148,12 @@ impl Drop for Draft {
     }
 }
 
-/// Who asked for an action, which decides what happens to its result.
 #[derive(Debug)]
 enum Request {
-    /// Fixed rules understood it, so the result itself is the answer.
     Direct(Turn),
-    /// The model continues from the result.
     Model(Turn),
 }
 
-/// What came out of an attempt to act.
 enum Attempt {
     Done(Report),
     NeedsConfirmation(PendingAction),
@@ -194,11 +161,9 @@ enum Attempt {
 
 struct Report {
     said: String,
-    /// What the model gets to know: the data, or why it failed.
     result: Result<Value, String>,
 }
 
-/// How an attempt to speak ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Said {
     Heard,
@@ -206,7 +171,6 @@ enum Said {
     Interrupted,
 }
 
-/// Follows the runtime's clock, which tests can control.
 fn now() -> Instant {
     tokio::time::Instant::now().into_std()
 }
@@ -232,7 +196,6 @@ impl Assistant {
             today,
             muted_file,
         } = parts;
-        // The ones about the assistant itself are only for the fixed rules.
         let specs = tools.iter().map(|tool| tool.spec()).collect();
         tools.push(Arc::new(RenameTool { config_file }));
         tools.push(Arc::new(ForgetEverythingTool {
@@ -290,7 +253,6 @@ impl Assistant {
         })
     }
 
-    /// Runs until someone closes it. Fails if one of the sources ends.
     pub async fn run(&mut self) -> Result<()> {
         self.prepare_model();
         self.enter(AssistantState::Idle);
@@ -298,11 +260,9 @@ impl Assistant {
         while !self.quitting {
             self.settle();
             self.hushed = false;
-            // An answer that began in time is waited for, even past the deadline.
             let deadline = self.deadline().filter(|_| self.heard.is_none());
             tokio::select! {
                 biased;
-                // What was said before a click comes before it.
                 event = self.events.recv() => match event {
                     Some(event) => self.on_speech(event).await,
                     None => bail!("a escuta foi encerrada"),
@@ -310,7 +270,6 @@ impl Assistant {
                 control = self.controls.recv() => match control {
                     Some((command, done)) => {
                         self.on_control(command).await;
-                        // The requester may have given up waiting.
                         let _ = done.send(());
                     }
                     None => bail!("o canal de controle foi encerrado"),
@@ -322,8 +281,6 @@ impl Assistant {
         Ok(())
     }
 
-    /// Answers a written request, for development. Returns whether it was left
-    /// waiting for a confirmation, which is then given up.
     #[cfg(feature = "dev-text")]
     pub async fn answer_written(&mut self, request: &str) -> bool {
         self.on_request(request).await;
@@ -344,7 +301,6 @@ impl Assistant {
         }
     }
 
-    /// The silence that means that the person has finished.
     fn patience(&self) -> Duration {
         let usual = Duration::from_secs_f64(self.config.assistant.answer_after_seconds);
         match self.state {
@@ -358,18 +314,15 @@ impl Assistant {
         self.status.send_modify(|status| status.face = face);
     }
 
-    /// Everything said is a request, without calling by the name.
     fn is_open(&self) -> bool {
         !self.config.wake.name_required
     }
 
-    /// Shows that something went wrong.
     fn show_failure(&self) {
         self.status.send_modify(|status| status.errors += 1);
     }
 }
 
-/// Without a deadline, it never wakes up.
 async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline.into()).await,

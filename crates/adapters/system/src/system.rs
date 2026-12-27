@@ -14,7 +14,6 @@ use crate::{Runner, SystemRunner, choice, invalid, machine::describe_computer, p
 const CPU_SAMPLE: Duration = Duration::from_millis(400);
 const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
 
-/// Answers questions about the computer from the system itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemInfo;
 
@@ -116,7 +115,6 @@ fn unreadable() -> ToolError {
 }
 
 fn time(hour: i8, minute: i8) -> String {
-    // "É uma e meia", "é meio-dia" and "é meia-noite", but "são duas".
     let verb = if hour % 12 <= 1 { "É" } else { "São" };
     format!("{verb} {hour:02}:{minute:02}.")
 }
@@ -151,7 +149,6 @@ fn graphics_state(csv: &str) -> Option<String> {
     ))
 }
 
-/// "Hoje é quinta-feira, 24 de dezembro de 2026."
 pub fn today() -> Result<String, ToolError> {
     let now = ZonedDateTime::now();
     let weekday = now.weekday().to_monday_zero_offset();
@@ -207,7 +204,6 @@ fn battery(supplies: &Path) -> Result<String, ToolError> {
                 .map(|text| text.trim().to_owned())
                 .unwrap_or_default()
         };
-        // Wireless mice and headphones also show up here, with this scope.
         if field("type") != "Battery" || field("scope") == "Device" {
             continue;
         }
@@ -254,7 +250,6 @@ fn disk() -> Result<String, ToolError> {
     ))
 }
 
-/// Decimals matter in small amounts, but only make large ones tiring to hear.
 fn gigabytes(amount: f64) -> String {
     if amount >= 10.0 {
         format!("{amount:.0} GB")
@@ -265,14 +260,12 @@ fn gigabytes(amount: f64) -> String {
     }
 }
 
-/// Busy and total time since the start, from the first line of `/proc/stat`.
 fn processor_times(stat: &str) -> Option<(u64, u64)> {
     let times: Vec<u64> = stat
         .lines()
         .next()?
         .strip_prefix("cpu ")?
         .split_whitespace()
-        // The guest columns after the eighth are already part of the others.
         .take(8)
         .map(|time| time.parse().ok())
         .collect::<Option<_>>()?;
@@ -304,7 +297,6 @@ fn uptime(uptime: &str) -> Option<String> {
     if minutes_left > 0 || parts.is_empty() {
         parts.push(plural(minutes_left, "minuto", "minutos"));
     }
-    // Two parts say enough.
     parts.truncate(2);
     Some(format!(
         "O computador está ligado há {}.",

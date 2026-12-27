@@ -4,7 +4,6 @@ use serde::Deserialize;
 
 use crate::paths::{XdgPaths, expand_home};
 
-/// Validated configuration. Obtain it through [`Config::load`] or [`Config::parse`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -28,8 +27,6 @@ pub struct Assistant {
     pub aliases: Vec<String>,
     pub address_user_as: String,
     pub default_language: String,
-    /// The longest silence in the middle of a sentence. The ones that sound
-    /// complete are answered much sooner.
     pub answer_after_seconds: f64,
     pub follow_up_seconds: u64,
 }
@@ -37,7 +34,6 @@ pub struct Assistant {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wake {
-    /// Otherwise, everything said near the microphone is a request.
     pub name_required: bool,
     pub similarity_threshold: f64,
     pub max_word_position: u64,
@@ -48,7 +44,6 @@ pub struct Wake {
 pub struct Stt {
     pub wake_model: String,
     pub main_model: String,
-    /// Names the user says often, which helps to understand them.
     pub vocabulary: Vec<String>,
 }
 
@@ -57,9 +52,7 @@ pub struct Stt {
 pub struct Tts {
     pub speed: f64,
     pub pitch: f64,
-    /// Only for Supertonic.
     pub steps: u64,
-    /// Voice by language tag.
     pub voices: BTreeMap<String, String>,
 }
 
@@ -74,7 +67,6 @@ pub struct Llm {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Remote {
-    /// Other devices in the same network can talk to the assistant.
     pub enabled: bool,
     pub port: u64,
 }
@@ -83,6 +75,7 @@ pub struct Remote {
 #[serde(deny_unknown_fields)]
 pub struct Web {
     pub enabled: bool,
+    pub private_terms: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -107,8 +100,6 @@ pub struct Memory {
     pub conversation_idle_minutes: u64,
 }
 
-/// Credentials and browser profiles, relative to the home directory. They stay
-/// protected whatever the user's file says.
 const ALWAYS_EXCLUDED: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -143,24 +134,28 @@ const ALWAYS_EXCLUDED: &[&str] = &[
     ".local/share/kwalletd",
 ];
 
+impl Assistant {
+    pub fn vocative(&self) -> String {
+        match self.address_user_as.trim() {
+            "" => String::new(),
+            title => format!(", {title}"),
+        }
+    }
+}
+
 impl Tts {
-    /// Whether the voice in the user's language is a woman's.
     pub fn is_feminine(&self) -> bool {
         self.voices
             .get("pt-BR")
             .is_some_and(|voice| voice.starts_with('F') || voice.chars().nth(1) == Some('f'))
     }
 
-    /// Whether the voice in the user's language is from Supertonic, and not from
-    /// Kokoro. Only one of them is loaded, and it speaks all the languages.
     pub fn is_supertonic(&self) -> bool {
         self.voices
             .get("pt-BR")
             .is_some_and(|voice| is_supertonic(voice))
     }
 
-    /// The voice of each language. The ones that are not from the same engine as
-    /// the user's give place to a similar one that is.
     pub fn matching_voices(&self) -> BTreeMap<String, String> {
         let main = self.voices.get("pt-BR").cloned().unwrap_or_default();
         let gender = if self.is_feminine() { "f" } else { "m" };
@@ -189,7 +184,6 @@ impl Tts {
     }
 }
 
-/// "F1" or "M1", while the ones from Kokoro look like "pf_dora".
 pub(crate) fn is_supertonic(voice: &str) -> bool {
     matches!(voice.as_bytes(), [b'F' | b'M', b'1'..=b'5'])
 }
@@ -210,7 +204,6 @@ impl Security {
             .collect()
     }
 
-    /// The user's exclusions, plus credentials and the assistant's own files.
     pub fn excluded_directories(&self, paths: &XdgPaths) -> Vec<PathBuf> {
         let mut excluded: Vec<PathBuf> = self
             .excluded_directories

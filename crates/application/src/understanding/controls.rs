@@ -1,5 +1,3 @@
-//! Requests about the assistant itself, recognized by fixed rules.
-
 use std::sync::LazyLock;
 
 use daemon_domain::text::fold;
@@ -9,40 +7,21 @@ use crate::pattern;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
-    Rename {
-        name: String,
-    },
-    /// Correct how a term is spoken.
-    Pronounce {
-        term: String,
-        spoken: String,
-    },
+    Rename { name: String },
+    Pronounce { term: String, spoken: String },
     StopListening,
-    /// Close the assistant.
     Quit,
-    /// Say who it is.
     Introduce,
-    /// Be quiet and give up what was being said.
     Stop,
-    /// Keep something for good, in the user's words.
-    Remember {
-        what: String,
-    },
-    /// Forget the last thing that was kept or said.
+    Remember { what: String },
     ForgetLast,
-    ForgetAbout {
-        what: String,
-    },
+    ForgetAbout { what: String },
     ForgetEverything,
-    /// Tell what is known about the user.
     TellMemories,
     NewConversation,
-    ResumeConversation {
-        about: String,
-    },
+    ResumeConversation { about: String },
 }
 
-/// Recognizes a control in what was said after the assistant's name.
 pub fn recognize(request: &str) -> Option<Control> {
     static RENAME: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -100,8 +79,6 @@ pub fn recognize(request: &str) -> Option<Control> {
     Some(Control::Rename { name })
 }
 
-/// "Fecha o Daemon", after the name was taken out. Without the name, it is only
-/// the beginning of "fecha o Discord".
 pub fn closes_who_was_named(request: &str) -> bool {
     static CLOSE: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -112,7 +89,6 @@ pub fn closes_who_was_named(request: &str) -> bool {
 }
 
 fn memory(request: &str) -> Option<Control> {
-    // What to remember keeps its accents and capitals.
     static REMEMBER: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
             r"(?ix)^[\s,.]* (?:por\sfavor,?\s)? (?:se\s)?
@@ -167,7 +143,6 @@ fn memory(request: &str) -> Option<Control> {
         })
     } else if let Some(found) = REMEMBER.captures(request) {
         let what = found["what"].trim_end_matches(['.', '!', ' ']).to_owned();
-        // "Lembra que dia é hoje?" is a question.
         (!what.ends_with('?')).then_some(Control::Remember { what })
     } else {
         FORGET_ABOUT
@@ -178,7 +153,6 @@ fn memory(request: &str) -> Option<Control> {
     }
 }
 
-/// "Spotify se pronuncia ispótifai", "a pronúncia de Spotify é ispótifai".
 fn pronunciation(request: &str) -> Option<Control> {
     static CORRECTION: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
@@ -195,7 +169,6 @@ fn pronunciation(request: &str) -> Option<Control> {
     let clean = |text: &str| {
         let text = text.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
         let words = text.split_whitespace().count();
-        // Longer than this, it is a sentence and not a term.
         (1..=4).contains(&words).then_some(text)
     };
     Some(Control::Pronounce {
@@ -204,7 +177,6 @@ fn pronunciation(request: &str) -> Option<Control> {
     })
 }
 
-/// Keeps up to three words that look like a name, capitalized.
 fn clean_name(spoken: &str) -> Option<String> {
     let words: Vec<String> = spoken
         .split([',', '.', '!', '?', ';'])

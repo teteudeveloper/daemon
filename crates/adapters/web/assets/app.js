@@ -6,14 +6,10 @@ const $ = (id) => document.getElementById(id);
 const orb = new Orb($("orb").querySelector("canvas"));
 const audio = new Audio();
 
-/// What is being asked now. Whatever arrives for a previous one is ignored.
 let turn = null;
 let countdown = 0;
-/// The answer had not begun when the person went on talking.
 let continues = false;
 let online = true;
-
-// ---- Requests ----
 
 async function call(path, options = {}) {
   const response = await fetch(path, {
@@ -40,7 +36,6 @@ function show(view) {
   }
 }
 
-/// How it looks when nothing else is going on.
 function rest() {
   if (!online) mood("offline", "Sem conexão com o computador");
   else if (!$("confirm").hidden) mood("confirming", "");
@@ -71,7 +66,6 @@ async function refresh() {
       rest();
     }
   } catch {
-    // Being disconnected already shows the other page.
     if ($("pairing").hidden && !turn) {
       online = false;
       show("talk");
@@ -79,8 +73,6 @@ async function refresh() {
     }
   }
 }
-
-// ---- Talking ----
 
 orb.level = () => audio.level();
 audio.isBusy = () => turn !== null;
@@ -99,7 +91,6 @@ audio.oninterrupt = () => {
   mood("listening");
 };
 
-/// Turns the microphone on or off, and nothing else: the answer goes on.
 async function toggle() {
   audio.wake();
   if (audio.isOpen) {
@@ -185,7 +176,6 @@ async function* lines(stream) {
   }
 }
 
-/// Gives up the current answer, here and on the computer.
 function stop() {
   turn?.voice.stop();
   turn = null;
@@ -216,8 +206,6 @@ async function write(text) {
   ask(text, "text/plain");
 }
 
-// ---- What the person does ----
-
 $("orb").addEventListener("click", () => {
   audio.wake();
   if (turn) {
@@ -246,8 +234,6 @@ $("write").addEventListener("submit", (event) => {
 $("yes").addEventListener("click", () => write("confirmo"));
 $("no").addEventListener("click", () => write("cancela"));
 
-// ---- Getting in ----
-
 $("pair").addEventListener("submit", (event) => {
   event.preventDefault();
   pair($("code").value);
@@ -273,18 +259,15 @@ function device() {
   return known.find((name) => navigator.userAgent.includes(name)) ?? "Outro aparelho";
 }
 
-/// Browsers refuse this when the certificate is not trusted.
 async function isTrusted() {
   if (!navigator.serviceWorker) return false;
   return navigator.serviceWorker.register("/sw.js").then(() => true, () => false);
 }
 
-/// Explains, once, how to end the warnings.
 async function enter() {
   await refresh();
   const trusted = await isTrusted();
   const isApple = ["iPhone", "iPad", "Macintosh"].includes(device());
-  // Safari may accept it after a warning was dismissed, so there it is not proof.
   const isSettled = localStorage.getItem("explained") || (trusted && !isApple);
   if ($("talk").hidden || isSettled) return;
   $("apple").hidden = !isApple;
@@ -299,13 +282,11 @@ $("trusted").addEventListener("click", () => {
 });
 
 const code = location.hash.slice(1);
-// The code does not stay in the history.
 if (code) history.replaceState(null, "", "/");
 if (/^[A-Za-z0-9]{8}$/.test(code)) await pair(code);
 else await enter();
 setInterval(refresh, 5000);
 document.addEventListener("visibilitychange", () => {
-  // Nobody expects to be heard by a page that is not on the screen.
   if (document.hidden) audio.close();
   else {
     audio.resume();

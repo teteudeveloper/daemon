@@ -1,18 +1,12 @@
-//! Finds the assistant's name in a transcript and judges candidate names.
-
 use crate::text::{fold, similarity};
 
-/// Recognizes the name despite spelling variations.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WakeMatcher {
-    /// Folded name and aliases, without spaces.
     names: Vec<String>,
     threshold: f64,
     max_word_position: usize,
 }
 
-/// The name was heard. `request` is what came after it or, when the name ended
-/// the sentence, before it. It may be nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WakeMatch {
     pub request: String,
@@ -39,7 +33,6 @@ impl WakeMatcher {
         }
     }
 
-    /// The same names with a different tolerance.
     pub fn with_threshold(&self, threshold: f64) -> Self {
         Self {
             threshold,
@@ -47,12 +40,10 @@ impl WakeMatcher {
         }
     }
 
-    /// Looks for the name within the first words, as in "ô Daemon, que horas são".
     pub fn find(&self, transcript: &str) -> Option<WakeMatch> {
         let words: Vec<&str> = transcript.split_whitespace().collect();
         let mut best: Option<(f64, usize, usize)> = None;
         for start in 0..words.len().min(self.max_word_position) {
-            // Transcribers often break an unusual name in two, as in "dai mon".
             for end in (start + 1)..=words.len().min(start + 3) {
                 let candidate = compact(&words[start..end].concat());
                 let score = self.score(&candidate);
@@ -62,7 +53,6 @@ impl WakeMatcher {
             }
         }
         best.map(|(_, start, end)| {
-            // "Bom dia, Daemon" is a sentence, but "ô Daemon" is only a call.
             let ended = end == words.len() && start >= 2;
             let request = if ended {
                 &words[..start]
@@ -87,7 +77,6 @@ fn compact(text: &str) -> String {
     fold(text).replace(' ', "")
 }
 
-/// Why a name may cause trouble. The user can still choose it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameConcern {
     TooShort,

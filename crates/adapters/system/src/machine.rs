@@ -1,14 +1,10 @@
-//! What this computer is made of, for the assistant to know where it lives.
-
 use std::{collections::BTreeSet, fs, path::Path};
 
 use crate::applications::Catalog;
 
 const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
-/// A list longer than this only gets in the way of the model.
 const MAX_PROGRAMS: usize = 60;
 
-/// One line for each part, skipping what the system does not tell.
 pub fn describe_computer() -> String {
     let lines = [
         ("Modelo", model()),
@@ -26,11 +22,9 @@ pub fn describe_computer() -> String {
         .join("\n")
 }
 
-/// The applications a person would open, in alphabetical order.
 pub fn installed_applications() -> Vec<String> {
     let names: BTreeSet<String> = Catalog::load()
         .entries()
-        // Each panel of the settings is listed as an application.
         .filter(|entry| !entry.id.contains("Settings.") && !entry.id.contains("Applet"))
         .map(|entry| entry.name().to_owned())
         .collect();
@@ -54,7 +48,6 @@ fn model() -> Option<String> {
     let name = read("/sys/class/dmi/id/product_name");
     some(match family.is_empty() {
         true => format!("{maker} {name}").trim().to_owned(),
-        // The family usually has the name people know, and often the maker.
         false if family.starts_with(&maker) => format!("{family} ({name})"),
         false => format!("{maker} {family} ({name})"),
     })
@@ -88,7 +81,6 @@ fn processor(cpuinfo: &str) -> Option<String> {
     })
 }
 
-/// "name : value"
 fn field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     text.lines()
         .filter_map(|line| line.split_once(':'))
@@ -101,7 +93,6 @@ fn memory(meminfo: &str) -> Option<String> {
         .trim_end_matches(" kB")
         .parse()
         .ok()?;
-    // The system keeps a part for itself, and memory is sold in even sizes.
     let gigabytes = (kilobytes * 1024.0 / GIGABYTE / 2.0).ceil() * 2.0;
     Some(format!("{gigabytes} GB"))
 }
@@ -122,7 +113,6 @@ fn storage(devices: &Path) -> Option<String> {
         .ok()?
         .flatten()
         .filter_map(|entry| {
-            // Memory, images and other things that are not disks have no model.
             let model = some(read(entry.path().join("device/model")))?;
             let sectors: f64 = read(entry.path().join("size")).parse().ok()?;
             let kind = match read(entry.path().join("queue/rotational")).as_str() {
@@ -153,7 +143,6 @@ fn screens(outputs: &Path) -> Option<String> {
                     None => "monitor externo".to_owned(),
                 }
             };
-            // The first mode is the preferred one.
             match read(entry.path().join("modes")).lines().next() {
                 Some(mode) => format!("{kind}, {mode}"),
                 None => kind,
@@ -164,7 +153,6 @@ fn screens(outputs: &Path) -> Option<String> {
     some(screens.join("; "))
 }
 
-/// The name in one of the four descriptors of 18 bytes that end the block.
 fn monitor_name(edid: &[u8]) -> Option<String> {
     let descriptors = edid.get(54..126)?.as_chunks::<18>().0;
     let name = descriptors

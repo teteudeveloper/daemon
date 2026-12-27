@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `action`
+ --> tests/compile_fail/reused_approval.rs:3:13
+  |
+1 | fn reuse(action: daemon_domain::approval::ApprovedAction) {
+  |          ------ move occurs because `action` has type `ApprovedAction`, which does not implement the `Copy` trait
+2 |     let _ = action.into_args_for("volume");
+  |                    ----------------------- `action` moved due to this method call
+3 |     let _ = action.into_args_for("volume");
+  |             ^^^^^^ value used here after move
+  |
+note: `daemon_domain::approval::ApprovedAction::into_args_for` takes ownership of the receiver `self`, which moves `action`
+ --> src/approval.rs
+  |
+  |     pub fn into_args_for(self, tool: &str) -> Result<Value, ToolError> {
+  |                          ^^^^

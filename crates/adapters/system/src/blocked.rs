@@ -1,9 +1,3 @@
-//! Commands that are never executed, not even with a confirmation.
-//!
-//! A list like this can always be dodged, so it is only an extra layer. What
-//! really protects the user is the confirmation and running without root, with
-//! the protected folders out of reach.
-
 use std::path::{Component, Path, PathBuf};
 
 const ELEVATION: &[&str] = &["sudo", "su", "doas", "pkexec", "run0", "sudoedit"];
@@ -30,7 +24,6 @@ const DELETION: &[&str] = &["rm", "rmdir", "shred", "srm", "truncate", "unlink",
 const ENDING: &[&str] = &[
     "halt", "init", "loginctl", "poweroff", "reboot", "shutdown", "telinit",
 ];
-/// They run whatever comes after them.
 const WRAPPERS: &[&str] = &[
     "busybox",
     "chrt",
@@ -54,7 +47,6 @@ const WRAPPERS: &[&str] = &[
     "xargs",
 ];
 pub(crate) const SHELLS: &[&str] = &["bash", "dash", "fish", "ksh", "sh", "zsh"];
-/// Files of devices that keep nothing.
 const HARMLESS_DEVICES: &[&str] = &[
     "/dev/null",
     "/dev/zero",
@@ -69,7 +61,6 @@ const CHANGING: &[&str] = &[
     "chattr", "chgrp", "chmod", "chown", "gio", "mv", "rsync", "setfacl",
 ];
 
-/// Why a command cannot be executed, in words for the user.
 pub(crate) fn reason(home: &Path, program: &str, args: &[String]) -> Option<&'static str> {
     if program.split_whitespace().count() != 1 {
         return Some("não entendi qual é o programa");
@@ -114,7 +105,6 @@ pub(crate) fn reason(home: &Path, program: &str, args: &[String]) -> Option<&'st
         return Some("isso mexeria nas minhas próprias proteções");
     }
     if is(WRAPPERS) {
-        // Whatever comes next may be the actual command.
         return (0..args.len()).find_map(|at| {
             let word = &args[at];
             (!word.starts_with('-')).then(|| reason(home, word, &args[at + 1..]))?
@@ -128,12 +118,10 @@ pub(crate) fn reason(home: &Path, program: &str, args: &[String]) -> Option<&'st
     None
 }
 
-/// `-c`, possibly along with other letters.
 fn is_inline(arg: &str) -> bool {
     arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c')
 }
 
-/// The same, for the text of a shell script.
 pub(crate) fn script(home: &Path, text: &str) -> Option<&'static str> {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.contains(":(){") || compact.contains(":|:&") {
@@ -149,7 +137,6 @@ pub(crate) fn script(home: &Path, text: &str) -> Option<&'static str> {
             if redirects_to_device(command) {
                 return Some("não escrevo diretamente em dispositivos");
             }
-            // Assignments and keywords come before the actual command.
             let start = words.iter().position(|word| {
                 !word.contains('=')
                     && !matches!(
@@ -202,7 +189,6 @@ fn touches_devices(name: &str, args: &[String]) -> bool {
     }
 }
 
-/// The root, the home folder, or something that contains it.
 fn is_whole(home: &Path, arg: &str) -> bool {
     let arg = arg.trim_end_matches('*');
     let rest = ["~", "$HOME", "${HOME}"]
@@ -211,13 +197,11 @@ fn is_whole(home: &Path, arg: &str) -> bool {
     let path = match rest {
         Some(rest) => home.join(rest.trim_start_matches('/')),
         None if arg.is_empty() => home.to_owned(),
-        // The working directory is the home folder.
         None => home.join(arg),
     };
     home.starts_with(plain(&path))
 }
 
-/// Without `.` nor `..`, which could hide where it leads.
 fn plain(path: &Path) -> PathBuf {
     let mut plain = PathBuf::new();
     for component in path.components() {

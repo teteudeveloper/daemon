@@ -13,7 +13,6 @@ use crate::{Runner, invalid, parse, unverified, verified};
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
 const STEP: u32 = 10;
 
-/// Changes the volume of the default output, through PipeWire.
 #[derive(Debug, Clone)]
 pub struct Volume {
     pub runner: Arc<dyn Runner>,
@@ -53,7 +52,6 @@ impl Volume {
     }
 }
 
-/// Reads "Volume: 0.40 [MUTED]".
 fn read_level(printed: &str) -> Option<Level> {
     let value = printed.trim().strip_prefix("Volume:")?.trim();
     let number: f64 = value.split_whitespace().next()?.parse().ok()?;
@@ -173,7 +171,6 @@ mod tests {
         testing::{run, summary},
     };
 
-    /// Behaves like wpctl, or ignores the requests if `stuck`.
     fn mixer(level: f64, stuck: bool) -> Volume {
         let state = Mutex::new((level, false));
         Volume {

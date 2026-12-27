@@ -5,11 +5,9 @@ use regex::{Captures, Regex};
 use super::{markdown, pattern, tidy_with};
 use crate::language::Language;
 
-/// How each language says what the synthesizer cannot read by itself.
 struct Words {
     link: &'static str,
     decimal: &'static str,
-    /// Whether "1,500" is a thousand and a half, rather than one and a half.
     comma_groups: bool,
     symbols: &'static [(&'static str, &'static str)],
 }
@@ -54,8 +52,6 @@ const ITALIAN: Words = Words {
     ],
 };
 
-/// The synthesizer already spells plain numbers in these languages, so they are
-/// kept, and only what surrounds them is written out. `None` for the others.
 pub(super) fn normalize(raw: &str, language: &Language) -> Option<String> {
     static URL: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?:https?://|www\.)\S*[^\s.,;:!?)]"));
     static TIME: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(\d{1,2}):(\d{2})\b"));
@@ -105,7 +101,6 @@ fn number(text: &str, words: &Words) -> String {
         return parts.concat();
     }
     match parts.as_slice() {
-        // Digit by digit, as decimals are read.
         [whole @ .., decimals]
             if whole.len() == 1 || whole[1..].iter().all(|part| part.len() == 3) =>
         {
@@ -117,7 +112,6 @@ fn number(text: &str, words: &Words) -> String {
                 decimals.join(" ")
             )
         }
-        // Versions and addresses.
         _ => parts.join(" "),
     }
 }

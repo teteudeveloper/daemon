@@ -8,7 +8,6 @@ use daemon_domain::{
 };
 use serde_json::{Value, json};
 
-/// Corrects how a term is spoken, in the user's dictionary.
 #[derive(Debug)]
 pub struct PronounceTool {
     pub dictionary: PathBuf,

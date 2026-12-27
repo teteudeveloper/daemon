@@ -1,6 +1,5 @@
 [Unit]
 Description=Indicador visual do Daemon
-# It is on the screen for exactly as long as the assistant is running.
 BindsTo=daemond.service
 PartOf=graphical-session.target
 After=graphical-session.target

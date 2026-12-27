@@ -16,11 +16,9 @@ use crate::tools::{ForgetEverythingTool, PronounceTool, RenameTool};
 
 use super::{Assistant, Attempt, Report, matcher};
 
-/// To find out what a request would do.
 const PREPARATION: Duration = Duration::from_secs(15);
 
 impl Assistant {
-    /// Finds out what a request would do and, if it is harmless, does it.
     pub(super) async fn attempt(&mut self, name: &str, args: Value) -> Attempt {
         let Some(tool) = self.tools.get(name).cloned() else {
             error!(tool = name, "unknown tool");
@@ -44,14 +42,12 @@ impl Assistant {
                     detail: Some(&reason),
                 });
                 let mut report = self.refusal(&reason);
-                // Or the model asks whether the user is sure, for nothing.
                 report.result = Err(format!(
                     "{reason}. Isto é proibido, e nenhuma confirmação muda isso: diga que não vai \
                      fazer, sem perguntar se ele tem certeza"
                 ));
                 report
             }
-            // Nothing was done, because there was nothing to act on.
             Err(ToolError::Refused(reason)) => self.refusal(&reason),
             Err(error) => {
                 error!(tool = name, %error, "could not prepare the action");
@@ -78,7 +74,6 @@ impl Assistant {
         if name == ForgetEverythingTool::NAME {
             self.stop_saving().await;
         }
-        // Written before, because turning off the computer leaves no time after.
         if !self.record(&entry(approval, None)) && approval == Stage::Confirmed {
             return self.refusal("não consegui registrar a ação, então não a executei");
         }
@@ -88,7 +83,6 @@ impl Assistant {
             working_directory: PathBuf::from("/"),
         };
         let work = tokio::time::timeout(tool.time_limit(), tool.execute(action, context));
-        // The others cannot be left half done, so nobody is listened to.
         let result = if tool.can_interrupt(&args) {
             self.capture.set_mode(InputMode::Overhearing);
             let looks = self.looks();
@@ -150,23 +144,22 @@ impl Assistant {
     }
 
     pub(super) fn refusal(&self, reason: &str) -> Report {
-        let user = &self.config.assistant.address_user_as;
+        let called = self.config.assistant.vocative();
         Report {
-            said: format!("Não deu, {user}: {}.", reason.trim_end_matches('.')),
+            said: format!("Não deu{called}: {}.", reason.trim_end_matches('.')),
             result: Err(reason.to_owned()),
         }
     }
 
     pub(super) fn failure(&self) -> Report {
         self.show_failure();
-        let user = &self.config.assistant.address_user_as;
+        let called = self.config.assistant.vocative();
         Report {
-            said: format!("Não consegui concluir, {user}. Os detalhes estão no registro."),
+            said: format!("Não consegui concluir{called}. Os detalhes estão no registro."),
             result: Err("a ação falhou".to_owned()),
         }
     }
 
-    /// Returns whether the entry was written.
     pub(super) fn record(&self, entry: &AuditEntry<'_>) -> bool {
         match self.audit.record(entry) {
             Ok(()) => true,
@@ -177,7 +170,6 @@ impl Assistant {
         }
     }
 
-    /// Also applies at once what changed in the assistant itself.
     pub(super) fn describe_success(&mut self, tool: &str, data: &Value) -> String {
         if tool == RenameTool::NAME
             && let Some(name) = data["name"].as_str()
@@ -185,8 +177,8 @@ impl Assistant {
             self.config.assistant.name = name.to_owned();
             self.config.assistant.aliases.clear();
             self.matcher = matcher(&self.config);
-            let user = &self.config.assistant.address_user_as;
-            return format!("Pronto, {user}. Agora pode me chamar de {name}.");
+            let called = self.config.assistant.vocative();
+            return format!("Pronto{called}. Agora pode me chamar de {name}.");
         }
         if tool == ForgetEverythingTool::NAME {
             self.drop_conversation();

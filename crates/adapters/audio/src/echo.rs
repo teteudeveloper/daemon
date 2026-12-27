@@ -1,5 +1,3 @@
-//! A microphone that does not hear the speakers, provided by PipeWire.
-
 use std::{
     fs,
     io::Read,
@@ -20,20 +18,17 @@ use crate::segmenter::SAMPLE_RATE;
 
 const CONFIG: &str = include_str!("echo-cancel.conf");
 const SOURCE: &str = "daemon_echo_source";
-/// It must be this source or nothing: any other would bring the echo back.
 const STRICT: &str = "{ node.dont-fallback = true, node.dont-reconnect = true }";
 const STARTING: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(30);
 const BUFFER_SECONDS: usize = 2;
 
-/// Both programs end along with this.
 #[derive(Debug)]
 pub(crate) struct EchoCanceller {
     canceller: Process,
     recorder: Process,
 }
 
-/// Ended when dropped.
 #[derive(Debug)]
 struct Process(Child);
 
@@ -45,7 +40,6 @@ impl Drop for Process {
 }
 
 impl EchoCanceller {
-    /// Returns once there is audio, delivered at [`SAMPLE_RATE`].
     pub fn start(
         directory: &Path,
         broken: &Arc<AtomicBool>,
@@ -62,7 +56,6 @@ impl EchoCanceller {
             if let Some(status) = canceller.0.try_wait().map_err(failed)? {
                 return Err(failed(format!("pipewire: {status}")));
             }
-            // Fails at once while the source does not exist yet.
             let (mut recorder, queue) = record(broken)?;
             while Instant::now() < deadline {
                 if !queue.is_empty() {
@@ -114,7 +107,6 @@ fn record(broken: &Arc<AtomicBool>) -> Result<(Process, Consumer<f32>), AudioErr
     Ok((process, queue))
 }
 
-/// Until the program ends.
 fn forward(mut output: impl Read, mut samples: Producer<f32>) {
     let mut buffer = [0; 4096];
     let mut filled = 0;
@@ -122,7 +114,6 @@ fn forward(mut output: impl Read, mut samples: Producer<f32>) {
         filled += count;
         let whole = filled - filled % 4;
         for bytes in buffer[..whole].as_chunks::<4>().0 {
-            // A full buffer means nobody is reading, and the audio is dropped.
             let _ = samples.push(f32::from_le_bytes(*bytes));
         }
         buffer.copy_within(whole..filled, 0);
@@ -130,7 +121,6 @@ fn forward(mut output: impl Read, mut samples: Producer<f32>) {
     }
 }
 
-/// The program ends if this one does, even if it crashes.
 fn command(program: &str) -> Command {
     let mut command = Command::new("setpriv");
     command
@@ -148,7 +138,6 @@ fn failed(error: impl std::fmt::Display) -> AudioError {
 mod tests {
     use super::*;
 
-    /// Delivers a few bytes at a time, cutting samples in the middle.
     struct Trickle(Vec<u8>);
 
     impl Read for Trickle {

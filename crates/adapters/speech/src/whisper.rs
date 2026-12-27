@@ -20,38 +20,25 @@ use whisper_rs::{
 
 use crate::worker::Worker;
 
-/// Plenty for the first words, where the name is.
 const WAKE_TOKENS: i32 = 64;
-/// The prompt can use up to half of the space for text, and each piece of an
-/// unusual name takes about three letters.
 const MAX_VOCABULARY: usize = 550;
 const SAMPLE_RATE: u32 = 16_000;
-/// A little less than what the model reads at once.
 const WINDOW: usize = SAMPLE_RATE as usize * 28;
 const QUEUE: usize = 4;
-/// Whisper refuses audio shorter than one second, so silence completes it.
 const MIN_SAMPLES: usize = SAMPLE_RATE as usize * 11 / 10;
-/// The encoder yields 50 positions per second, up to 1500.
 const POSITIONS_PER_SECOND: f64 = 50.0;
 const MAX_POSITIONS: i32 = 1500;
-/// Silence kept before and after the speech of each clip.
 const PADDING: Duration = Duration::from_millis(600);
-/// Segments more likely to be noise than speech are ignored.
 const MAX_NO_SPEECH: f32 = 0.6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WhisperSettings {
-    /// Holds the `ggml-*.bin` files.
     pub directory: PathBuf,
     pub wake_model: String,
     pub main_model: String,
     pub threads: usize,
 }
 
-/// Keeps both models loaded in a thread of their own.
-///
-/// The small one runs on the CPU, since it hears everything said nearby and
-/// would keep the graphics card awake all day.
 #[derive(Debug)]
 pub struct Whisper {
     worker: Worker<Request>,
@@ -65,7 +52,6 @@ struct Request {
 }
 
 impl Whisper {
-    /// Returns when both models are loaded.
     pub async fn load(settings: WhisperSettings) -> Result<Self, SttError> {
         let (ready, loaded) = oneshot::channel();
         let worker = Worker::spawn(
@@ -75,7 +61,6 @@ impl Whisper {
                 let mut models = match Models::load(&settings) {
                     Ok(models) => models,
                     Err(error) => {
-                        // Nobody is waiting if the caller gave up loading.
                         let _ = ready.send(Err(error));
                         return;
                     }
@@ -115,7 +100,6 @@ struct Models {
 
 impl Models {
     fn load(settings: &WhisperSettings) -> Result<Self, SttError> {
-        // Sends the library's messages to our logs instead of the terminal.
         whisper_rs::install_logging_hooks();
         let started = Instant::now();
         let model = |name: &str| settings.directory.join(format!("ggml-{name}.bin"));
@@ -129,8 +113,6 @@ impl Models {
         Ok(models)
     }
 
-    /// The first use prepares the graphics card, which can take long enough for
-    /// the user to give up on the first request.
     fn warm_up(&mut self, threads: usize) -> Result<(), SttError> {
         let silence = [0.0; MIN_SAMPLES];
         let language = Language::from_tag("pt-BR");
@@ -198,8 +180,6 @@ impl Models {
 }
 
 impl Models {
-    /// Assumes the default language while the small model checks it, since it is
-    /// almost always right and telling languages apart takes as long as reading.
     fn transcribe_all(
         &mut self,
         samples: &[f32],
@@ -235,7 +215,6 @@ impl Models {
                 ..assumed
             });
         }
-        // The small model gets it wrong more often.
         let (language, confidence) = choose(main)?;
         if language == *default {
             return Ok(assumed);
@@ -248,8 +227,6 @@ impl Models {
     }
 }
 
-/// Encoding only the audio that exists is much faster than a 30-second window.
-/// The margin keeps the model from repeating itself at the edge.
 fn encoder_positions(audio: Duration) -> i32 {
     const MARGIN: i32 = 128;
     const MIN_POSITIONS: i32 = 384;
@@ -257,10 +234,6 @@ fn encoder_positions(audio: Duration) -> i32 {
     needed.clamp(MIN_POSITIONS, MAX_POSITIONS)
 }
 
-/// Position of the first dedicated graphics card.
-///
-/// The library would take the first card of any kind, and integrated graphics
-/// transcribe many times slower than the processor itself.
 #[cfg(feature = "vulkan")]
 fn dedicated_gpu() -> Option<i32> {
     let gpu = whisper_rs::vulkan::list_devices()
@@ -283,7 +256,6 @@ fn dedicated_gpu() -> Option<i32> {
     None
 }
 
-/// The library reports names, but not the kind of each card.
 #[cfg(any(test, feature = "vulkan"))]
 fn is_dedicated(name: &str) -> bool {
     [
@@ -308,7 +280,6 @@ fn open(model: &Path, gpu: Option<i32>) -> Result<WhisperState, SttError> {
     parameters.use_gpu(gpu.is_some());
     parameters.gpu_device(gpu.unwrap_or_default());
     parameters.flash_attn(true);
-    // The state keeps its context alive.
     WhisperContext::new_with_params(model, parameters)
         .and_then(|context| context.create_state())
         .map_err(failed)
@@ -343,7 +314,6 @@ fn run(
     params.set_language(Some(language.code()));
     params.set_audio_ctx(encoder_positions);
     params.set_no_context(true);
-    // Longer audio is read in windows, and without them it is cut mid-word.
     params.set_no_timestamps(samples.len() < WINDOW);
     params.set_suppress_nst(true);
     params.set_print_special(false);
@@ -351,9 +321,7 @@ fn run(
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
     if hint.pass != SttPass::Full {
-        // Retrying with more randomness costs time and invents words.
         params.set_temperature_inc(0.0);
-        // Other languages may put it in a loop.
         params.set_max_tokens(WAKE_TOKENS);
     }
     if let Some(name) = &hint.assistant_name {
@@ -370,15 +338,12 @@ fn run(
     Ok(text.trim().to_owned())
 }
 
-/// Introduces the name in a sentence. A bare word makes the model assume it was
-/// already transcribed and leave it out.
 fn prompt(name: &str, vocabulary: &str) -> String {
     let mut text = format!("O nome do assistente é {name}.");
     if !vocabulary.is_empty() {
         let end = vocabulary.floor_char_boundary(MAX_VOCABULARY);
         text.push_str(&format!(" Ele conhece {}.", &vocabulary[..end]));
     }
-    // The library aborts on a null byte.
     text.replace('\0', "")
 }
 

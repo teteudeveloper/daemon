@@ -3,7 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Folders the tools may touch, and the ones inside them that they may not.
 #[derive(Debug, Clone)]
 pub struct Boundaries {
     allowed: Vec<PathBuf>,
@@ -11,7 +10,6 @@ pub struct Boundaries {
     home: PathBuf,
 }
 
-/// Folders every desktop expects to find in the user's home.
 const STANDARD_FOLDERS: &[&str] = &[
     "Desktop",
     "Documents",
@@ -31,14 +29,12 @@ const STANDARD_FOLDERS: &[&str] = &[
     "Vídeos",
 ];
 
-/// Resolves links, or keeps the path if it does not exist.
 fn real(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
 impl Boundaries {
     pub fn new(allowed: &[PathBuf], excluded: &[PathBuf], home: &Path) -> Self {
-        // An excluded folder counts both by its name and by what it links to.
         let excluded = excluded
             .iter()
             .flat_map(|path| [path.clone(), real(path)])
@@ -66,8 +62,6 @@ impl Boundaries {
         self.excluded.iter().any(|folder| path.starts_with(folder))
     }
 
-    /// Whether the item is really inside, wherever its folder's links lead.
-    /// The item itself is not followed, since it is the link that would move.
     pub fn permits(&self, path: &Path) -> bool {
         let actual = match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => match fs::canonicalize(parent) {
@@ -76,13 +70,11 @@ impl Boundaries {
             },
             _ => return false,
         };
-        // Opening follows the link, so its destination must be allowed too.
         [actual.clone(), real(&actual)].iter().all(|path| {
             self.allowed.iter().any(|root| path.starts_with(root)) && !self.is_excluded(path)
         })
     }
 
-    /// Items that would break something, or take a protected folder along.
     pub fn is_essential(&self, path: &Path) -> bool {
         let holds = |inner: &PathBuf| inner.starts_with(path);
         let standard = path.parent() == Some(self.home.as_path())
