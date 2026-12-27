@@ -22,7 +22,7 @@ A personal voice assistant for Linux that listens, understands, acts and answers
 - **Extensible.** A plugin is a small file that describes a command.
 - **Looks things up.** News, exchange rates, sports, software versions and weather. Only the question is sent.
 
-The assistant understands and speaks **Brazilian Portuguese**. It can also chat in English, Spanish and Italian, but commands and fixed phrases exist only in Portuguese.
+The assistant is built for **Brazilian Portuguese**. It also takes requests in English, Spanish and Italian and answers in the same language, a little slower, because the local model translates them. The phone page is in Portuguese.
 
 ## Requirements
 

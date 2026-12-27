@@ -11,3 +11,4 @@
 | [0007](0007-web-search.md) | Web search |
 | [0008](0008-remote-devices.md) | Remote devices |
 | [0009](0009-speaker-recognition.md) | Speaker recognition |
+| [0010](0010-other-languages.md) | Other languages |

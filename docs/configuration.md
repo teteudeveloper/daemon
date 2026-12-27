@@ -19,7 +19,7 @@ Unknown options are rejected, and all invalid values are listed together.
 | `name` | `"Daemon"` | Name it answers to |
 | `aliases` | spellings of Daemon | How the name tends to be transcribed |
 | `address_user_as` | `""` | How to address you, such as `"senhora Ana"` |
-| `default_language` | `"pt-BR"` | `pt-BR`, `en`, `es` or `it` |
+| `default_language` | `"pt-BR"` | `pt-BR`, `en`, `es` or `it`. Used for requests that are too short to tell the language |
 | `answer_after_seconds` | `3.0` | Longest wait for an unfinished sentence, from 0.5 to 10 |
 | `follow_up_seconds` | `8` | Time to go on without repeating the name, from 1 to 60 |
 
