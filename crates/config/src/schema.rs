@@ -146,9 +146,15 @@ impl Assistant {
 
 impl Tts {
     pub fn is_feminine(&self) -> bool {
+        self.voices.get("pt-BR").is_some_and(|voice| {
+            voice == POCKET || voice.starts_with('F') || voice.chars().nth(1) == Some('f')
+        })
+    }
+
+    pub fn is_pocket(&self) -> bool {
         self.voices
             .get("pt-BR")
-            .is_some_and(|voice| voice.starts_with('F') || voice.chars().nth(1) == Some('f'))
+            .is_some_and(|voice| voice == POCKET)
     }
 
     pub fn is_supertonic(&self) -> bool {
@@ -159,6 +165,20 @@ impl Tts {
 
     pub fn matching_voices(&self) -> BTreeMap<String, String> {
         let main = self.voices.get("pt-BR").cloned().unwrap_or_default();
+        if self.is_pocket() {
+            let fitting = |voice: &String| {
+                if voice == POCKET || is_supertonic(voice) {
+                    voice.clone()
+                } else {
+                    "F2".to_owned()
+                }
+            };
+            return self
+                .voices
+                .iter()
+                .map(|(tag, voice)| (tag.clone(), fitting(voice)))
+                .collect();
+        }
         let gender = if self.is_feminine() { "f" } else { "m" };
         self.voices
             .iter()
@@ -184,6 +204,8 @@ impl Tts {
             .collect()
     }
 }
+
+pub(crate) const POCKET: &str = "erinome";
 
 pub(crate) fn is_supertonic(voice: &str) -> bool {
     matches!(voice.as_bytes(), [b'F' | b'M', b'1'..=b'5'])

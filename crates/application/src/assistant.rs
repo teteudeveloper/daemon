@@ -30,7 +30,7 @@ use std::{
 use anyhow::{Result, bail};
 use daemon_config::Config;
 use daemon_domain::{
-    action::{Tool, ToolError},
+    action::Tool,
     approval::{AwaitingAction, ConfirmationRules, PendingAction},
     audit::AuditTrail,
     language::Language,
@@ -79,7 +79,7 @@ pub struct Parts {
     pub controls: mpsc::Receiver<ControlRequest>,
     pub remote: mpsc::Receiver<RemoteRequest>,
     pub background: Background,
-    pub today: fn() -> Result<String, ToolError>,
+    pub today: fn() -> String,
     pub reminders: Arc<dyn ReminderStore>,
     pub notifier: Arc<dyn Notifier>,
     pub clock: Clock,
@@ -130,7 +130,7 @@ pub struct Assistant {
     overlap: Option<Called>,
     unanswered: Option<String>,
     background: Background,
-    today: fn() -> Result<String, ToolError>,
+    today: fn() -> String,
     vocabulary: Arc<str>,
     last_title: Option<Instant>,
     quitting: bool,

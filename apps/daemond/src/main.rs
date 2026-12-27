@@ -280,7 +280,7 @@ async fn serve(config: Config, config_file: PathBuf, paths: &XdgPaths) -> Result
         controls,
         remote,
         background: engines::background(paths),
-        today: daemon_system::today,
+        today: || daemon_system::Calendar::now().overview(),
         speaker,
         voice_file: paths.voice_file(),
         muted_file: paths.muted_file(),

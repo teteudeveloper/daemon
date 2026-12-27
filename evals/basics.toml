@@ -1,0 +1,129 @@
+[[case]]
+ask = ["qual dia é hoje?"]
+says = ["hoje é"]
+
+[[case]]
+ask = ["hoje é que dia mesmo?"]
+says = ["{hoje}"]
+
+[[case]]
+ask = ["amanhã é que dia?"]
+says = ["{amanha}"]
+
+[[case]]
+ask = ["que dia foi ontem?"]
+says = ["{ontem}"]
+
+[[case]]
+ask = ["em que ano a gente está?"]
+says = ["{ano}"]
+
+[[case]]
+ask = ["em que mês estamos?"]
+says = ["{mes}"]
+
+[[case]]
+ask = ["que horas são agora, por favor?"]
+calls = ["system_info"]
+
+[[case]]
+ask = ["você sabe me dizer as horas?"]
+calls = ["system_info"]
+
+[[case]]
+ask = ["quem é você?"]
+says = ["assistente pessoal"]
+
+[[case]]
+ask = ["o que você sabe fazer?"]
+avoids = ["não sei"]
+
+[[case]]
+ask = ["quantos dias tem um ano bissexto?"]
+says = ["trezentos e sessenta e seis"]
+
+[[case]]
+ask = ["quantos estados tem o Brasil?"]
+says = ["vinte e seis", "vinte e sete"]
+
+[[case]]
+ask = ["qual é a capital do Brasil?"]
+says = ["brasilia"]
+
+[[case]]
+ask = ["quem descobriu o Brasil?"]
+says = ["cabral"]
+
+[[case]]
+ask = ["quanto é 15 por cento de 200?"]
+says = ["trinta"]
+
+[[case]]
+ask = ["quanto é 1250 dividido por 5?"]
+says = ["duzentos e cinquenta"]
+
+[[case]]
+ask = ["qual é o maior planeta do sistema solar?"]
+says = ["jupiter"]
+
+[[case]]
+ask = ["como se diz obrigado em inglês?"]
+says = ["thank"]
+
+[[case]]
+ask = ["me conta uma piada curta"]
+avoids = ["pesquis", "não consigo", "não sei"]
+
+[[case]]
+ask = ["tô meio cansado hoje"]
+avoids = ["pesquis", "computador"]
+
+[[case]]
+ask = ["qual é a diferença entre memória RAM e SSD?"]
+says = ["temporari", "rapid", "permanente", "armazena"]
+
+[[case]]
+ask = ["abre o Spotify", "agora fecha ele"]
+calls = ["open_application", "close_application"]
+
+[[case]]
+ask = ["fecha o navegador"]
+calls = ["close_application"]
+
+[[case]]
+ask = ["pode fechar o Spotify que eu já terminei"]
+calls = ["close_application"]
+arguments = ["spotify"]
+
+[[case]]
+ask = ["quero que você feche o Firefox"]
+calls = ["close_application"]
+arguments = ["firefox"]
+
+[[case]]
+ask = ["fecha o Spotify e abre o Firefox"]
+calls = ["close_application", "open_application"]
+
+[[case]]
+ask = ["sobe um pouquinho o som"]
+calls = ["volume"]
+
+[[case]]
+ask = ["quem ganhou a última Copa do Mundo?"]
+calls = ["web_search"]
+
+[[case]]
+ask = ["o que aconteceu de importante hoje no Brasil?"]
+calls = ["web_search"]
+
+[[case]]
+ask = ["qual foi o último presidente eleito do Brasil?"]
+calls = ["web_search"]
+
+[[case]]
+ask = ["me dá uma ideia de almoço rápido"]
+avoids = ["pesquis"]
+
+[[case]]
+ask = ["eu me chamo Carlos", "qual é o meu nome?"]
+says = ["carlos"]

@@ -372,7 +372,7 @@ impl Room {
             controls: control_queue,
             remote: remote_queue,
             background,
-            today: daemon_system::today,
+            today: || daemon_system::Calendar::now().overview(),
             reminders: memory.clone(),
             notifier: Arc::new(FakeNotifier(Arc::clone(&notified))),
             clock: {

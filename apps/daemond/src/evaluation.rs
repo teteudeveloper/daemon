@@ -14,7 +14,7 @@ use daemon_domain::{
     action::{Risk, Tool, ToolContext, ToolError, ToolOutcome, ToolSpec},
     approval::ApprovedAction,
     audio::AudioClip,
-    normalize::SpeakableText,
+    normalize::{Normalizer, SpeakableText},
     reminder::Notifier,
     speech::{TextToSpeech, TtsError, VoiceId},
     text::fold,
@@ -190,6 +190,27 @@ fn mistakes(case: &Case, notes: &Notes, confirmed: bool) -> Vec<String> {
     mistakes
 }
 
+fn spoken(text: &str) -> String {
+    Normalizer::default()
+        .normalize(text)
+        .map_or_else(|_| text.to_owned(), |spoken| spoken.as_str().to_owned())
+}
+
+fn dated(text: &str) -> String {
+    let today = daemon_system::Calendar::now();
+    [
+        ("{hoje}", today.weekday(0).to_owned()),
+        ("{amanha}", today.weekday(1).to_owned()),
+        ("{ontem}", today.weekday(-1).to_owned()),
+        ("{mes}", today.month().to_owned()),
+        ("{ano}", spoken(&today.year().to_string())),
+    ]
+    .iter()
+    .fold(text.to_owned(), |text, (field, value)| {
+        text.replace(field, value)
+    })
+}
+
 struct TemporaryHome(PathBuf);
 
 impl TemporaryHome {
@@ -260,7 +281,7 @@ async fn attend(config: &Config, case: &Case, index: usize) -> Result<(Notes, bo
 pub async fn evaluate(config: &Config, file: &Path) -> Result<()> {
     let text = fs::read_to_string(file)
         .with_context(|| format!("não foi possível ler {}", file.display()))?;
-    let suite: Suite = toml::from_str(&text)?;
+    let suite: Suite = toml::from_str(&dated(&text))?;
     let mut delays = Vec::new();
     let mut failures: HashMap<usize, Vec<String>> = HashMap::new();
     for (index, case) in suite.case.iter().enumerate() {

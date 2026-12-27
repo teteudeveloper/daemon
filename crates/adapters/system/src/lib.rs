@@ -1,6 +1,7 @@
 mod applications;
 mod audit;
 mod blocked;
+mod calendar;
 mod command;
 mod files;
 mod machine;
@@ -16,6 +17,7 @@ mod web;
 
 pub use applications::{CloseApplication, ForceClose, OpenApplication};
 pub use audit::AuditLog;
+pub use calendar::Calendar;
 pub use command::{RunCommand, RunShell, Sandbox};
 pub use files::{Boundaries, FindFile, MoveFile, OpenFile, RenameFile, RunFile, TrashFile};
 pub use machine::{describe_computer, installed_applications};
@@ -24,7 +26,7 @@ pub use notification::DesktopNotifier;
 pub use packages::{InstallPackage, RemovePackage};
 pub use power::Power;
 pub use runner::{Captured, Runner, SystemRunner};
-pub use system::{SystemInfo, today};
+pub use system::SystemInfo;
 pub use volume::Volume;
 pub use web::{Weather, WebSearch};
 

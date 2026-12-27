@@ -7,7 +7,10 @@ use std::{
 use daemon_domain::{approval::ConfirmationRules, language::Language, text::fold};
 use url::{Host, Url};
 
-use crate::{Config, Problem, schema::is_supertonic};
+use crate::{
+    Config, Problem,
+    schema::{POCKET, is_supertonic},
+};
 
 const MAX_TOOL_CALLS: u64 = 6;
 const MAX_STEPS: usize = 10;
@@ -175,7 +178,9 @@ fn check_tts(config: &Config, problems: &mut Problems) {
                     && name.chars().all(|c| c.is_ascii_alphanumeric())
             })
         });
-        let is_known = is_supertonic(voice) || (well_formed && voice.starts_with(prefixes));
+        let is_pocket = voice == POCKET && Language::from_tag(tag) == Language::Portuguese;
+        let is_known =
+            is_pocket || is_supertonic(voice) || (well_formed && voice.starts_with(prefixes));
         if !is_known {
             problems.add(field, format!("\"{voice}\" não é uma voz desse idioma"));
         }

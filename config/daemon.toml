@@ -18,18 +18,18 @@ vocabulary = []
 
 [tts]
 speed = 1.0
-pitch = 1.0
+pitch = 1.1
 steps = 6
 
 [tts.voices]
-"pt-BR" = "F2"
+"pt-BR" = "erinome"
 "en" = "F2"
 "es" = "F2"
 "it" = "F2"
 
 [llm]
 endpoint = "http://127.0.0.1:11434"
-model = "qwen3:4b-instruct"
+model = "qwen3.5:4b"
 max_tool_calls = 6
 
 [remote]

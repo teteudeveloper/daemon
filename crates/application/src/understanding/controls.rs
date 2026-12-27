@@ -182,6 +182,11 @@ fn pronunciation(request: &str) -> Option<Control> {
             )\s+ (?:assim\s*[,:]?\s+)? (?P<spoken>.+)$",
         )
     });
+    static QUESTION: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"^(?:como|o que|qual|quando|quem|por que|voce sabe)\b"));
+    if QUESTION.is_match(&fold(request)) {
+        return None;
+    }
     let found = CORRECTION.captures(request)?;
     let term = ["a", "b", "c"].iter().find_map(|name| found.name(name))?;
     let clean = |text: &str| {
@@ -319,6 +324,8 @@ mod tests {
         }
         for request in [
             "como se pronuncia",
+            "como se diz obrigado em inglês?",
+            "como se fala bom dia em japonês",
             "pronuncia Steam",
             "ele me disse ontem que isso se pronuncia de outro jeito mesmo",
         ] {

@@ -13,7 +13,7 @@ pub fn query(request: &str, private_terms: &[String]) -> Option<String> {
     });
     static RECENT: LazyLock<Regex> = LazyLock::new(|| {
         pattern(
-            r"\b(?:noticias?|novidades|manchetes?|cotacao|cotacoes|dolar|euro|bitcoin|ethereum|ibovespa|selic|placar|campeonato|brasileirao|quem (?:ganhou|venceu|lidera)|quanto (?:foi|ficou|esta|ta) o jogo|(?:proximo|ultimo) jogo|quem e o (?:atual )?(?:presidente|governador|prefeito|tecnico|ceo)|(?:ultima|nova|atual) versao|versao (?:mais (?:nova|recente)|atual)|mais recentes?|foi lancad\w+|(?:ja )?lancou|lancamentos?|quando (?:sai|lanca|estreia|vai sair)|(?:que|o que) (?:esta |ta )?(?:acontec\w+|rolando)|quanto (?:custa|ta custando|esta custando)|qual o preco|preco d[aeo])\b",
+            r"\b(?:noticias?|novidades|manchetes?|cotacao|cotacoes|dolar|euro|bitcoin|ethereum|ibovespa|selic|placar|campeonato|brasileirao|quem (?:ganhou|venceu|lidera)|quanto (?:foi|ficou|esta|ta) o jogo|(?:proximo|ultimo) jogo|(?:ultimo|ultima|atual) (?:\w+ )?(?:presidente|governador|prefeito|campeao|campea|vencedor|vencedora|eleicao|eleicoes|copa)|quem e o (?:atual )?(?:presidente|governador|prefeito|tecnico|ceo)|(?:ultima|nova|atual) versao|versao (?:mais (?:nova|recente)|atual)|mais recentes?|foi lancad\w+|(?:ja )?lancou|lancamentos?|quando (?:sai|lanca|estreia|vai sair)|(?:que|o que) (?:esta |ta )?(?:acontec\w+|rolando)|quanto (?:custa|ta custando|esta custando)|qual o preco|preco d[aeo])\b",
         )
     });
     static FACTS: LazyLock<Regex> = LazyLock::new(|| {

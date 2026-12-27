@@ -1,6 +1,6 @@
 [package]
 name = "daemon-speech"
-description = "Speech synthesis with Supertonic or Kokoro and transcription with Whisper"
+description = "Speech synthesis with Pocket TTS, Supertonic or Kokoro and transcription with Whisper"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

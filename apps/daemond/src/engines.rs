@@ -18,7 +18,8 @@ use daemon_domain::{
 use daemon_ipc::Corner;
 use daemon_llm::Ollama;
 use daemon_speech::{
-    CamPlus, Kokoro, KokoroSettings, Supertonic, SupertonicSettings, Whisper, WhisperSettings,
+    CamPlus, Kokoro, KokoroSettings, Pocket, PocketSettings, Polyglot, Supertonic,
+    SupertonicSettings, Whisper, WhisperSettings,
 };
 use daemon_system::{
     Boundaries, CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile,
@@ -31,6 +32,7 @@ use tokio::sync::watch;
 use tracing::warn;
 
 const THREADS: usize = 6;
+const POCKET_THREADS: usize = 4;
 
 pub fn onnx_environment() -> Result<Environment> {
     ort::environment::init()
@@ -59,17 +61,28 @@ pub async fn voice(
         voices.contains_key(&Language::Portuguese),
         "nenhuma voz em português está configurada"
     );
-    let tts: Arc<dyn TextToSpeech> = if config.tts.is_supertonic() {
+    if config.tts.is_supertonic() || config.tts.is_pocket() {
         for (language, voice) in &mut voices {
-            voice.0 = format!("{language}/{}", voice.0);
+            if voice.0 != Pocket::VOICE {
+                voice.0 = format!("{language}/{}", voice.0);
+            }
         }
-        let settings = SupertonicSettings {
-            directory: paths.models_dir().join("supertonic"),
-            speed: config.tts.speed,
+    }
+    let settings = SupertonicSettings {
+        directory: paths.models_dir().join("supertonic"),
+        speed: config.tts.speed,
+        pitch: config.tts.pitch,
+        steps: config.tts.steps,
+        threads: THREADS,
+    };
+    let tts: Arc<dyn TextToSpeech> = if config.tts.is_pocket() {
+        let portuguese = PocketSettings {
+            directory: paths.models_dir().join("pocket"),
             pitch: config.tts.pitch,
-            steps: config.tts.steps,
-            threads: THREADS,
+            threads: POCKET_THREADS,
         };
+        Arc::new(Polyglot::load(environment.clone(), portuguese, settings).await?)
+    } else if config.tts.is_supertonic() {
         Arc::new(Supertonic::load(environment.clone(), settings).await?)
     } else {
         let settings = KokoroSettings {

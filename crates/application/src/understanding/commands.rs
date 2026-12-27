@@ -29,6 +29,10 @@ pub enum Command {
 pub enum Topic {
     Time,
     Date,
+    Tomorrow,
+    Yesterday,
+    Month,
+    Year,
     Battery,
     Memory,
     Disk,
@@ -119,6 +123,24 @@ fn tell(text: &str) -> Option<Topic> {
         "agora",
         "ai",
         "ainda",
+        "amanha",
+        "ano",
+        "cai",
+        "dizer",
+        "estava",
+        "falar",
+        "foi",
+        "gente",
+        "mesmo",
+        "ontem",
+        "por",
+        "favor",
+        "sabe",
+        "saber",
+        "sera",
+        "vai",
+        "ser",
+        "voce",
         "as",
         "atual",
         "carga",
@@ -217,6 +239,9 @@ fn tell(text: &str) -> Option<Topic> {
         return None;
     }
     let has = |options: &[&str]| words.iter().any(|word| options.contains(word));
+    if let Some(topic) = day(text, has) {
+        return Some(topic);
+    }
     let mut topics = [
         (Topic::Battery, has(&["bateria"])),
         (Topic::Memory, has(&["memoria", "ram"])),
@@ -233,17 +258,37 @@ fn tell(text: &str) -> Option<Topic> {
         ),
         (Topic::Uptime, has(&["ligado"]) && has(&["tempo"])),
         (Topic::Time, has(&["hora", "horas"])),
-        (
-            Topic::Date,
-            has(&["data", "dia"])
-                && has(&["que", "qual", "hoje", "data", "diz", "diga", "fala"])
-                && !has(&["como"]),
-        ),
     ]
     .into_iter()
     .filter_map(|(topic, present)| present.then_some(topic));
     let topic = topics.next()?;
     topics.next().is_none().then_some(topic)
+}
+
+fn day(text: &str, has: impl Fn(&[&str]) -> bool) -> Option<Topic> {
+    const OTHERS: &[&str] = &[
+        "como", "quanto", "quanta", "quantas", "hora", "horas", "bateria", "memoria", "ligado",
+        "tempo",
+    ];
+    let asks = has(&["que", "qual", "diz", "diga", "dizer", "fala", "falar"]);
+    if has(OTHERS) || text.ends_with(" de que") || !(asks || has(&["data"])) {
+        return None;
+    }
+    if has(&["dia", "data", "semana"]) {
+        return match (has(&["amanha"]), has(&["ontem"]), has(&["foi", "sera"])) {
+            (true, false, _) => Some(Topic::Tomorrow),
+            (false, true, _) => Some(Topic::Yesterday),
+            (false, false, false) => Some(Topic::Date),
+            _ => None,
+        };
+    }
+    if !has(&["estamos", "esta", "ta", "e"]) || has(&["amanha", "ontem", "foi", "sera", "vai"]) {
+        return None;
+    }
+    if has(&["mes"]) {
+        return Some(Topic::Month);
+    }
+    has(&["ano"]).then_some(Topic::Year)
 }
 
 fn volume(text: &str) -> Option<VolumeChange> {
@@ -509,6 +554,17 @@ mod tests {
             ("que dia é hoje?", Date),
             ("qual é a data de hoje?", Date),
             ("que dia da semana é hoje", Date),
+            ("qual dia é hoje?", Date),
+            ("hoje é que dia mesmo?", Date),
+            ("hoje é qual dia da semana?", Date),
+            ("você sabe que dia é hoje?", Date),
+            ("me fala a data", Date),
+            ("amanhã é que dia?", Tomorrow),
+            ("que dia vai ser amanhã?", Tomorrow),
+            ("que dia foi ontem?", Yesterday),
+            ("em que mês estamos?", Month),
+            ("em que ano a gente está?", Year),
+            ("você sabe me dizer as horas?", Time),
             ("como está a bateria?", Battery),
             ("Quanto tem de bateria?", Battery),
             ("quanta memória livre eu tenho?", Memory),
@@ -713,6 +769,9 @@ mod tests {
             "qual bateria devo comprar?",
             "que horas começa o jogo?",
             "como está o dia hoje",
+            "hoje é dia de que?",
+            "que dia é o Natal?",
+            "que ano foi?",
             "procura receitas na internet",
             "aumenta o volume em muito",
             "toca uma música do Djavan",

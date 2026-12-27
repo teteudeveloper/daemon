@@ -2,6 +2,7 @@
 set -euo pipefail
 
 readonly KOKORO="https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231"
+readonly POCKET="https://huggingface.co/marcosremar2/pocket-tts-erinome-pt/resolve/ac153f972d18f60c4c13e445bc955ea66ea9eb94/onnx"
 readonly SUPERTONIC="https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323"
 readonly WHISPER="https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
 readonly SILERO="https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/silero_vad/data"
@@ -44,6 +45,15 @@ start() {
     fetch "$1" "$2" "$MODELS/$3" &
     pids+=("$!")
 }
+
+while read -r sha256 file; do
+    start "$sha256" "$POCKET/$file" "pocket/$file"
+done <<'POCKET_FILES'
+3419f70cf742a92253a80b5eda4a49016c23493a0383af1458b0e6f19486e71e flow_lm.onnx
+ab0ce7ffc3076c45f8dae7b2723a7588a9f0744ad7331a8c5b787db07160bf5d mimi_decoder.onnx
+b33e269f7f042a763080d71ba087d74d2f6759674b238a723c028e436b1a25ab tokenizer.json
+482d3c97ee187ccb60a23f3555b9a2d5562083926a0afed608b81b475e087213 voice.bin
+POCKET_FILES
 
 while read -r sha256 remote local; do
     start "$sha256" "$SUPERTONIC/$remote" "supertonic/$local"

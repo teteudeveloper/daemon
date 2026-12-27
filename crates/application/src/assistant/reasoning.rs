@@ -169,10 +169,7 @@ impl Assistant {
     }
 
     pub(super) fn instructions(&self) -> String {
-        let date = (self.today)().unwrap_or_else(|error| {
-            warn!(%error, "could not tell the date");
-            String::new()
-        });
+        let date = (self.today)();
         prompt::system(&prompt::Context {
             name: &self.config.assistant.name,
             user: &self.config.assistant.address_user_as,

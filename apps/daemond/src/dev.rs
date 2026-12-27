@@ -136,7 +136,7 @@ pub fn written(
         controls: mpsc::channel(1).1,
         remote: mpsc::channel(1).1,
         background,
-        today: daemon_system::today,
+        today: || daemon_system::Calendar::now().overview(),
         speaker: None,
         voice_file: paths.runtime_dir().join("no-voice.json"),
         muted_file: paths.muted_file(),

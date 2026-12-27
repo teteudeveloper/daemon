@@ -46,6 +46,10 @@ fn about(topic: Topic) -> &'static str {
     match topic {
         Topic::Time => "time",
         Topic::Date => "date",
+        Topic::Tomorrow => "tomorrow",
+        Topic::Yesterday => "yesterday",
+        Topic::Month => "month",
+        Topic::Year => "year",
         Topic::Battery => "battery",
         Topic::Memory => "memory",
         Topic::Disk => "disk",

@@ -9,7 +9,9 @@ use jiff::ZonedDateTime;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{Runner, SystemRunner, choice, invalid, machine::describe_computer, parse, verified};
+use crate::{
+    Calendar, Runner, SystemRunner, choice, invalid, machine::describe_computer, parse, verified,
+};
 
 const CPU_SAMPLE: Duration = Duration::from_millis(400);
 const GIGABYTE: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -28,6 +30,10 @@ struct Args {
 enum Topic {
     Time,
     Date,
+    Tomorrow,
+    Yesterday,
+    Month,
+    Year,
     Battery,
     Memory,
     Disk,
@@ -55,6 +61,10 @@ impl Tool for SystemInfo {
                 &[
                     "time",
                     "date",
+                    "tomorrow",
+                    "yesterday",
+                    "month",
+                    "year",
                     "battery",
                     "memory",
                     "disk",
@@ -86,7 +96,11 @@ impl Tool for SystemInfo {
                 let now = ZonedDateTime::now();
                 time(now.hour(), now.minute())
             }
-            Topic::Date => today()?,
+            Topic::Date => Calendar::now().today(),
+            Topic::Tomorrow => Calendar::now().tomorrow(),
+            Topic::Yesterday => Calendar::now().yesterday(),
+            Topic::Month => Calendar::now().this_month(),
+            Topic::Year => Calendar::now().this_year(),
             Topic::Battery => battery(Path::new("/sys/class/power_supply"))?,
             Topic::Memory => memory(&read("/proc/meminfo")?).ok_or_else(unreadable)?,
             Topic::Disk => disk()?,
@@ -147,52 +161,6 @@ fn graphics_state(csv: &str) -> Option<String> {
         gigabytes(used),
         gigabytes(total)
     ))
-}
-
-pub fn today() -> Result<String, ToolError> {
-    let now = ZonedDateTime::now();
-    let weekday = now.weekday().to_monday_zero_offset();
-    date(weekday, now.day(), now.month(), now.year())
-}
-
-fn date(weekday: i8, day: i8, month: i8, year: i16) -> Result<String, ToolError> {
-    const WEEKDAYS: [&str; 7] = [
-        "segunda-feira",
-        "terça-feira",
-        "quarta-feira",
-        "quinta-feira",
-        "sexta-feira",
-        "sábado",
-        "domingo",
-    ];
-    const MONTHS: [&str; 12] = [
-        "janeiro",
-        "fevereiro",
-        "março",
-        "abril",
-        "maio",
-        "junho",
-        "julho",
-        "agosto",
-        "setembro",
-        "outubro",
-        "novembro",
-        "dezembro",
-    ];
-    let pick = |names: &[&'static str], index: i8| {
-        usize::try_from(index)
-            .ok()
-            .and_then(|index| names.get(index).copied())
-            .ok_or_else(unreadable)
-    };
-    let weekday = pick(&WEEKDAYS, weekday)?;
-    let month = pick(&MONTHS, month - 1)?;
-    let day = if day == 1 {
-        "primeiro".to_owned()
-    } else {
-        day.to_string()
-    };
-    Ok(format!("Hoje é {weekday}, {day} de {month} de {year}."))
 }
 
 fn battery(supplies: &Path) -> Result<String, ToolError> {
@@ -312,18 +280,10 @@ mod tests {
     use crate::testing::{run, summary};
 
     #[test]
-    fn time_and_date_agree_in_number() {
+    fn the_time_agrees_in_number() {
         assert_eq!(time(14, 5), "São 14:05.");
         assert_eq!(time(13, 30), "É 13:30.");
         assert_eq!(time(0, 0), "É 00:00.");
-        assert_eq!(
-            date(3, 24, 12, 2026).unwrap(),
-            "Hoje é quinta-feira, 24 de dezembro de 2026."
-        );
-        assert_eq!(
-            date(4, 1, 1, 2027).unwrap(),
-            "Hoje é sexta-feira, primeiro de janeiro de 2027."
-        );
     }
 
     #[test]
