@@ -1,0 +1,28 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: cargo build --release --locked --package daemond --package daemon-orb
+      - name: Package
+        run: |
+          name="daemon-${GITHUB_REF_NAME}-x86_64-linux"
+          mkdir -p "$name/bin"
+          cp target/release/daemond target/release/daemon-orb "$name/bin/"
+          cp -r config packaging scripts README.md README.pt-BR.md LICENSE-MIT LICENSE-APACHE "$name/"
+          tar --create --gzip --file "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" >"$name.tar.gz.sha256"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --prerelease --generate-notes daemon-*.tar.gz daemon-*.tar.gz.sha256

@@ -1,0 +1,12 @@
+name: Setup
+description: Install the toolchain and the system libraries
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: rustup toolchain install
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes libasound2-dev cmake libclang-dev libvulkan-dev glslc spirv-headers espeak-ng
+    - uses: Swatinem/rust-cache@v2
