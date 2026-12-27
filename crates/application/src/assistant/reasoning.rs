@@ -1,8 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use daemon_domain::{
-    language::Language,
+    language::{Language, language_of},
     listening::InputMode,
     model::{ChatMessage, ModelError, ToolCall},
     state::AssistantState,
@@ -17,6 +17,8 @@ use crate::agent::{
     Progress, Step, Turn,
     prompt::{self},
 };
+
+use crate::translation::{reminder, translate};
 
 use super::{Assistant, Attempt, Request, interruption::Ears, note, now};
 
@@ -127,6 +129,7 @@ impl Assistant {
         };
         let (state, status) = (&mut self.state, &self.status);
         let title = fold(&self.config.assistant.address_user_as);
+        let is_foreign = reminder(language).is_some();
         let relay = async move {
             let mut answered = false;
             while let Some(sentence) = sentences.recv().await {
@@ -141,12 +144,22 @@ impl Assistant {
                     *state = AssistantState::Speaking;
                     status.send_modify(|status| status.face = Face::Speaking);
                 }
+                let slipped = is_foreign && language_of(&sentence) == Some(Language::Portuguese);
+                let translated = if slipped {
+                    translate(agent, &sentence, language).await
+                } else {
+                    None
+                };
+                let sentence = translated.map_or(sentence.clone(), Cow::into_owned);
                 if relay.send(sentence).await.is_err() {
                     break;
                 }
             }
         };
-        let think = tokio::time::timeout(MODEL_TIMEOUT, agent.think(system, history, turn, speak));
+        let think = tokio::time::timeout(
+            MODEL_TIMEOUT,
+            agent.think(system, history, turn, reminder(language), speak),
+        );
         let work = async { tokio::join!(think, relay, voice.say_all(texts, language)) };
         let outcome = tokio::select! {
             outcome = work => Ok(outcome),

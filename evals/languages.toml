@@ -36,6 +36,25 @@ says = ["contrato", "found"]
 [[case]]
 ask = ["What is the capital of Australia?"]
 says = ["Canberra"]
+avoids = ["é a", "capital da"]
+
+[[case]]
+ask = ["What is the capital of France?"]
+says = ["is"]
+avoids = ["França"]
+
+[[case]]
+ask = ["¿Cuál es la capital de Francia?"]
+says = ["es"]
+avoids = ["França"]
+
+[[case]]
+ask = ["Come stai oggi?"]
+avoids = ["você", "estou", "tudo bem"]
+
+[[case]]
+ask = ["Tell me a joke"]
+avoids = ["você", "que", "não"]
 
 [[case]]
 ask = ["Abre el navegador Firefox"]

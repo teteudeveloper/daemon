@@ -57,6 +57,15 @@ impl Phrase {
     }
 }
 
+pub fn reminder(language: &Language) -> Option<&'static str> {
+    match language {
+        Language::English => Some("The user is speaking English. Answer only in English."),
+        Language::Spanish => Some("El usuario habla español. Responde solo en español."),
+        Language::Italian => Some("L'utente parla italiano. Rispondi solo in italiano."),
+        Language::Portuguese | Language::Other(_) => None,
+    }
+}
+
 pub fn is_confirmed_in(spoken: &str, language: &Language) -> bool {
     let word = match language {
         Language::English => "confirm",

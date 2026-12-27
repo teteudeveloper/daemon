@@ -63,3 +63,16 @@ async fn a_translation_that_loses_details_is_not_spoken() {
     let said = room.say("[en] remind me to drink water in 7 minutes").await;
     assert!(!said.join(" ").contains("soon"), "{said:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_in_the_wrong_language_is_translated() {
+    let room = Room::open("english-slip");
+    room.model.says(&translation("como é o céu de Marte?"));
+    room.model
+        .says("Ele é cor de rosa, com um pouco de poeira.");
+    room.model.says(&translation("It is pink and dusty."));
+    let said = room.say("[en] how is the sky of Mars").await;
+    assert_eq!(said, ["[am_michael] It is pink and dusty."]);
+    let asked = format!("{:?}", room.model.asked.lock().unwrap()[1].messages);
+    assert!(asked.contains("Answer only in English"), "{asked}");
+}

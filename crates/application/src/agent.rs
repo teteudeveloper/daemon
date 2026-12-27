@@ -305,6 +305,7 @@ impl Agent {
         system: String,
         history: Vec<ChatMessage>,
         turn: &mut Turn,
+        reminder: Option<&str>,
         speak: mpsc::Sender<String>,
     ) -> Result<Progress, ModelError> {
         turn.exposed = turn
@@ -322,6 +323,7 @@ impl Agent {
             };
             messages.push(ChatMessage::User(notice.to_owned()));
         }
+        messages.extend(reminder.map(|text| ChatMessage::System(text.to_owned())));
         let mut stream = self.model.stream(self.request(messages)).await?;
 
         let mut sentences = Sentences::default();

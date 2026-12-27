@@ -55,7 +55,7 @@ fn agent(answers: Vec<Vec<ModelEvent>>) -> (Agent, Arc<Script>) {
 async fn think(agent: &Agent, turn: &mut Turn) -> (Progress, Vec<String>) {
     let (speak, mut spoken) = mpsc::channel(16);
     let progress = agent
-        .think(String::new(), Vec::new(), turn, speak)
+        .think(String::new(), Vec::new(), turn, None, speak)
         .await
         .unwrap();
     let mut said = Vec::new();
@@ -146,7 +146,7 @@ async fn a_broken_answer_is_an_error() {
     let (speak, _spoken) = mpsc::channel(1);
     let mut turn = Turn::new("oi");
     let result = agent
-        .think(String::new(), Vec::new(), &mut turn, speak)
+        .think(String::new(), Vec::new(), &mut turn, None, speak)
         .await;
     assert!(result.is_err());
 }
