@@ -4,12 +4,13 @@ use std::{
     path::{Component, Path},
 };
 
-use daemon_domain::{approval::ConfirmationRules, language::Language};
+use daemon_domain::{approval::ConfirmationRules, language::Language, text::fold};
 use url::{Host, Url};
 
 use crate::{Config, Problem, schema::is_supertonic};
 
 const MAX_TOOL_CALLS: u64 = 6;
+const MAX_STEPS: usize = 10;
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 pub(crate) fn check(config: &Config) -> Vec<Problem> {
@@ -32,6 +33,14 @@ pub(crate) fn check(config: &Config) -> Vec<Problem> {
         config.memory.conversation_idle_minutes,
         1..=1440,
     );
+    for (name, steps) in &config.routines {
+        if fold(name).is_empty() || !(1..=MAX_STEPS).contains(&steps.len()) {
+            problems.add(
+                format!("routines.{name}"),
+                format!("precisa de um nome e de 1 a {MAX_STEPS} pedidos"),
+            );
+        }
+    }
     problems.0
 }
 

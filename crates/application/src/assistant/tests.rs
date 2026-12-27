@@ -43,6 +43,7 @@ use crate::{
 mod identity;
 mod reminders;
 mod remote;
+mod routines;
 
 const LONG: usize = 100_000;
 

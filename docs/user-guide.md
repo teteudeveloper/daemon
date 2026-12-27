@@ -20,6 +20,17 @@ Daemon decides from the words whether you are done. A complete request is answer
 
 They survive a restart, are spoken on the computer even with the microphone off, and also show a notification. One that comes due while the assistant is closed is announced when it opens.
 
+## Routines
+
+A phrase can do several things at once. Write it in `~/.config/daemon/daemon.toml` and restart the service:
+
+```toml
+[routines]
+"modo trabalho" = ["abre o Firefox", "coloca o volume em 30%"]
+```
+
+Then say "modo trabalho" or "ativa o modo trabalho". Requests that need a confirmation are skipped.
+
 ## Answering only you
 
 Say "aprende a minha voz" near the computer and talk normally for about fifteen seconds. From then on, other voices are ignored on that microphone. If it ignores you too often, teach it again in the place where you usually talk.

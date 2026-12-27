@@ -29,6 +29,10 @@ impl Assistant {
             self.on_reminder_request(asked).await;
             return;
         }
+        if let Some((name, steps)) = self.routine(request) {
+            self.run_routine(request, &name, &steps).await;
+            return;
+        }
         match controls::recognize(request) {
             Some(Control::Rename { name }) => {
                 self.direct(request, RenameTool::NAME, RenameTool::arguments(&name))

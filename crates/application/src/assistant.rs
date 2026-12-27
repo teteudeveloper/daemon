@@ -11,6 +11,7 @@ mod reasoning;
 mod reminders;
 mod remote;
 mod requests;
+mod routines;
 mod speaking;
 
 pub use self::{

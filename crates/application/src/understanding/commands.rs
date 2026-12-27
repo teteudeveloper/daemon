@@ -90,7 +90,7 @@ pub fn recognize(request: &str) -> Option<Command> {
         .or_else(|| application(text))
 }
 
-fn without_courtesy(text: &str) -> &str {
+pub fn without_courtesy(text: &str) -> &str {
     rule!(
         BEFORE,
         r"^(?:(?:por favor|por gentileza|voce pode|voce consegue|pode|poderia|consegue|(?:eu )?(?:quero|queria|gostaria) que voce|agora|entao|ei|e ai|ai) )+"

@@ -72,6 +72,7 @@ answer ─► Normalizer ─► sentences ─► synthesizer ─► ring buffer 
 | `speaking` | Voice, interruptions and follow-ups |
 | `memories` | What is kept about the user |
 | `reminders` | Scheduling and announcing |
+| `routines` | Several requests with one phrase |
 | `remote` | Requests from other devices |
 
 ## Privacy

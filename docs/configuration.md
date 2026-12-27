@@ -91,6 +91,17 @@ Unknown options are rejected, and all invalid values are listed together.
 |---|---|---|
 | `conversation_idle_minutes` | `10` | When a conversation ends by itself, from 1 to 1440 |
 
+## `[routines]`
+
+Each routine is a phrase and up to 10 direct requests, done in order when you say the phrase:
+
+```toml
+[routines]
+"modo trabalho" = ["abre o Firefox", "abre o Spotify", "coloca o volume em 30%"]
+```
+
+Requests that need a confirmation are skipped.
+
 ## Other files
 
 | File | Purpose |

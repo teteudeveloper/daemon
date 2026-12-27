@@ -52,3 +52,5 @@ corner = "bottom-right"
 
 [memory]
 conversation_idle_minutes = 10
+
+[routines]

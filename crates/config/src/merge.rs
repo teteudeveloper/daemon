@@ -2,7 +2,8 @@ use toml::{Table, Value};
 
 use crate::Problem;
 
-const OPEN_TABLE: &str = "tts.voices";
+const VOICES: &str = "tts.voices";
+const ROUTINES: &str = "routines";
 
 pub(crate) fn layer(defaults: Table, user: Table) -> Result<Table, Vec<Problem>> {
     let mut merged = defaults;
@@ -30,11 +31,19 @@ fn layer_table(base: &mut Table, user: Table, prefix: &str, problems: &mut Vec<P
                 Some(message) => problems.push(Problem::new(field, message)),
                 None => *current = widen(current, value),
             },
-            (None, value @ Value::String(_)) if prefix == OPEN_TABLE => {
+            (None, value @ Value::String(_)) if prefix == VOICES => {
                 base.insert(key, value);
             }
-            (None, _) if prefix == OPEN_TABLE => {
+            (None, _) if prefix == VOICES => {
                 problems.push(Problem::new(field, "deveria ser um texto"));
+            }
+            (None, Value::Array(items))
+                if prefix == ROUTINES && items.iter().all(Value::is_str) =>
+            {
+                base.insert(key, Value::Array(items));
+            }
+            (None, _) if prefix == ROUTINES => {
+                problems.push(Problem::new(field, "deveria ser uma lista de textos"));
             }
             (None, _) => problems.push(Problem::new(field, "este campo não existe")),
         }

@@ -18,6 +18,7 @@ pub struct Config {
     pub security: Security,
     pub indicator: Indicator,
     pub memory: Memory,
+    pub routines: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
