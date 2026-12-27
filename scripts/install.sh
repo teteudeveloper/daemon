@@ -13,7 +13,13 @@ missing=()
 needs() {
     command -v "$1" >/dev/null || missing+=("$1")
 }
-for program in cargo cmake clang glslc pkg-config curl; do needs "$program"; done
+programs="target/release"
+if [[ -x bin/daemond && -x bin/daemon-orb ]]; then
+    programs="bin"
+else
+    for program in cargo cmake clang glslc pkg-config; do needs "$program"; done
+fi
+needs curl
 for program in espeak-ng pipewire pw-record wpctl gio setpriv systemd-run notify-send xdg-open; do
     needs "$program"
 done
@@ -27,21 +33,28 @@ if ((${#missing[@]})); then
     exit 1
 fi
 
-echo "==> Compilando (a primeira vez leva vários minutos)"
-memory="$(awk '/^MemAvailable/ { print int($2 / 1024 / 1024) }' /proc/meminfo)"
-jobs=$((memory > 1 ? memory : 1))
-((jobs > $(nproc))) && jobs="$(nproc)"
-CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}" \
-    cargo build --release --locked --package daemond --package daemon-orb
+if [[ "$programs" != bin ]]; then
+    echo "==> Compilando (a primeira vez leva vários minutos)"
+    memory="$(awk '/^MemAvailable/ { print int($2 / 1024 / 1024) }' /proc/meminfo)"
+    jobs=$((memory > 1 ? memory : 1))
+    ((jobs > $(nproc))) && jobs="$(nproc)"
+    CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}" \
+        cargo build --release --locked --package daemond --package daemon-orb
+fi
 
 echo "==> Verificando os modelos de voz (cerca de 1 GB na primeira vez)"
 ./scripts/download-models.sh
 
 echo "==> Verificando a configuração"
-target/release/daemond check-config
+"$programs/daemond" check-config
+
+if [[ -t 0 && ! -e "$CONFIG/daemon.toml" ]]; then
+    read -rp "Como o Daemon deve chamar você? Por exemplo, senhora Ana (Enter para pular): " title
+    [[ -z "$title" ]] || "$programs/daemond" set assistant.address_user_as "$title"
+fi
 
 echo "==> Instalando"
-install -Dm755 -t "$BIN" target/release/daemond target/release/daemon-orb
+install -Dm755 -t "$BIN" "$programs/daemond" "$programs/daemon-orb"
 install -Dm644 -t "$UNITS" packaging/daemond.service packaging/daemon-orb.service
 install -Dm644 packaging/daemon.svg "$ICON"
 mkdir -p "$(dirname "$DESKTOP")"
@@ -75,7 +88,7 @@ cat <<END
 
 Pronto. O Daemon está aberto e vai iniciar junto com a sua sessão.
   Abrir:         procure "Daemon" no menu de aplicativos
-  Configuração:  $CONFIG/daemon.toml (opcional; veja config/daemon.toml)
+  Configuração:  $CONFIG/daemon.toml (opcional; veja docs/configuration.md)
   Registros:     journalctl --user -u daemond
   Remover:       ./scripts/uninstall.sh
 END
