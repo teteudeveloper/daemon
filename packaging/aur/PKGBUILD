@@ -1,0 +1,44 @@
+pkgname=daemond-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Personal voice assistant for Linux that runs on your own computer"
+arch=(x86_64)
+url="https://github.com/teteudeveloper/daemon"
+license=("MIT OR Apache-2.0")
+depends=(gcc-libs openssl pipewire-audio wireplumber espeak-ng vulkan-icd-loader glib2 util-linux systemd libnotify xdg-utils curl)
+makedepends=(git cargo cmake clang pkgconf vulkan-headers spirv-headers shaderc)
+optdepends=("ollama: conversation with a local language model"
+            "ollama-cuda: the same, on NVIDIA cards")
+provides=(daemond)
+conflicts=(daemond)
+options=(!lto)
+source=("daemon::git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+    cd daemon
+    printf "0.1.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd daemon
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd daemon
+    export GGML_NATIVE=OFF CARGO_TARGET_DIR=target
+    cargo build --release --frozen --package daemond --package daemon-orb
+}
+
+package() {
+    cd daemon
+    install -Dm755 -t "$pkgdir/usr/bin" target/release/daemond target/release/daemon-orb
+    install -Dm755 scripts/download-models.sh "$pkgdir/usr/bin/daemond-download-models"
+    install -dm755 "$pkgdir/usr/lib/systemd/user" "$pkgdir/usr/share/applications"
+    sed "s|%h/.local/bin|/usr/bin|" packaging/daemond.service >"$pkgdir/usr/lib/systemd/user/daemond.service"
+    sed "s|%h/.local/bin|/usr/bin|" packaging/daemon-orb.service >"$pkgdir/usr/lib/systemd/user/daemon-orb.service"
+    sed "s|@BIN@|/usr/bin|" packaging/daemon.desktop >"$pkgdir/usr/share/applications/daemon.desktop"
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" packaging/daemon.svg
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE
+}
