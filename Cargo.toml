@@ -62,7 +62,7 @@ url = "2.5"
 wayland-client = "0.31.15"
 whisper-rs = { version = "0.16.0", features = ["tracing_backend"] }
 x11rb = { version = "0.14.0", features = ["randr", "shape"] }
-zbus = { version = "6.8.0", default-features = false, features = ["proxy", "tokio"] }
+zbus = { version = "6.9.0", default-features = false, features = ["proxy", "tokio"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
