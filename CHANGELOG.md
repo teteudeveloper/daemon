@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The phone page is centered on large screens and is operated only by voice
+- The orb on the phone page is drawn with lines of light that keep moving and follow the voice
 
 ### Fixed
 
