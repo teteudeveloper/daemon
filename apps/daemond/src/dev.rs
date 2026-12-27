@@ -8,16 +8,19 @@ use std::{
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use daemon_application::{
+    agent::prompt::Background,
     assistant::{Assistant, Parts, matcher, second_look},
     voice::Voice,
 };
 use daemon_audio::Microphone;
 use daemon_config::{Config, XdgPaths, load_pronunciations};
 use daemon_domain::{
+    action::Tool,
     audio::{AudioClip, AudioError, AudioOutput},
     language::Language,
     listening::{AudioInput, InputMode, SpeechEvent, UtteranceId},
     normalize::{Normalizer, SpeakableText},
+    reminder::Notifier,
     speaker::SpeakerRecognizer,
     speech::{
         SpeechToText, SttError, SttHint, SttPass, TextToSpeech, Transcript, TtsError, VoiceId,
@@ -98,16 +101,19 @@ impl SpeechToText for Nothing {
     }
 }
 
-pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
-    let paths = XdgPaths::from_env()?;
-    let screen = Arc::new(Screen {
-        started: Mutex::new(Instant::now()),
-    });
+pub fn written(
+    config: Config,
+    paths: &XdgPaths,
+    tts: Arc<dyn TextToSpeech>,
+    notifier: Arc<dyn Notifier>,
+    tools: Vec<Arc<dyn Tool>>,
+    background: Background,
+) -> Result<Assistant> {
     let memory = Arc::new(SqliteMemory::new(paths.memory_file()));
-    let mut assistant = Assistant::new(Parts {
+    Assistant::new(Parts {
         voice: Voice {
             normalizer: Normalizer::new(load_pronunciations(&paths.pronunciation_file())?),
-            tts: screen.clone(),
+            tts,
             output: Arc::new(Nothing),
             voices: HashMap::from([(Language::Portuguese, VoiceId(String::new()))]),
             said: Mutex::default(),
@@ -119,13 +125,9 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         model: Arc::new(engines::model(&config)?),
         memory: memory.clone(),
         reminders: memory,
-        notifier: Arc::new(DesktopNotifier),
+        notifier,
         clock: Arc::new(SystemTime::now),
-        tools: engines::tools(
-            &config,
-            &engines::boundaries(&config, &paths),
-            &engines::sandbox(&config, &paths),
-        ),
+        tools,
         audit: Arc::new(AuditLog::new(paths.audit_file())),
         config,
         config_file: paths.config_file(),
@@ -133,12 +135,32 @@ pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
         status: Arc::default(),
         controls: mpsc::channel(1).1,
         remote: mpsc::channel(1).1,
-        background: engines::background(&paths),
+        background,
         today: daemon_system::today,
         speaker: None,
         voice_file: paths.runtime_dir().join("no-voice.json"),
         muted_file: paths.muted_file(),
-    })?;
+    })
+}
+
+pub async fn try_requests(config: Config, requests: &[String]) -> Result<()> {
+    let paths = XdgPaths::from_env()?;
+    let screen = Arc::new(Screen {
+        started: Mutex::new(Instant::now()),
+    });
+    let tools = engines::tools(
+        &config,
+        &engines::boundaries(&config, &paths),
+        &engines::sandbox(&config, &paths),
+    );
+    let mut assistant = written(
+        config,
+        &paths,
+        screen.clone(),
+        Arc::new(DesktopNotifier),
+        tools,
+        engines::background(&paths),
+    )?;
     for request in requests {
         println!("{request}");
         *screen

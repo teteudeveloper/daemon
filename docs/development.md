@@ -38,6 +38,16 @@ cargo run -p daemond --features dev-text -- wake-test
 
 `try` executes safe requests for real and only describes the ones that need a confirmation. `hear` takes WAV files at 16 kHz. `wake-test` uses the microphone and records nothing.
 
+## Measuring the language model
+
+```sh
+cargo run --release -p daemond --features dev-text -- evaluate evals/requests.toml
+```
+
+It asks the configured model each request in [evals/requests.toml](../evals/requests.toml), with the default settings and a temporary home. Actions are simulated, while questions about the computer and the web are real, so it needs Ollama and a connection. Run it before and after changing the prompt, the tools or the model. Answers vary a little between runs.
+
+Each case lists the tools it must use (`calls`), text their arguments must contain (`arguments`), whether it must ask for a confirmation (`confirms`), words of which one must be said (`says`) and words that must not be said (`avoids`).
+
 ## The web page
 
 This serves the page with a fake assistant:

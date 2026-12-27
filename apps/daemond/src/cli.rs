@@ -23,6 +23,7 @@ Desenvolvimento:
   voices ARQUIVO compara as vozes de arquivos WAV
   try PEDIDO     atende um pedido escrito, ou vários em sequência; o que pede
                  confirmação não é executado
+  evaluate ARQUIVO  mede as respostas da IA com pedidos fixos e ações simuladas
   wake-test      ouve o microfone e mostra se o nome foi reconhecido
 "
     };
@@ -82,6 +83,10 @@ pub enum Command {
     #[cfg(feature = "dev-text")]
     Try {
         requests: Vec<String>,
+    },
+    #[cfg(feature = "dev-text")]
+    Evaluate {
+        file: PathBuf,
     },
     #[cfg(feature = "dev-text")]
     WakeTest {
@@ -158,6 +163,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             }
             Command::Try { requests }
         }
+        #[cfg(feature = "dev-text")]
+        "evaluate" => match args.next() {
+            Some(file) => Command::Evaluate { file: file.into() },
+            None => bail!("informe o arquivo, como evals/requests.toml"),
+        },
         #[cfg(feature = "dev-text")]
         "wake-test" => Command::WakeTest {
             config: options(args, false)?.config,

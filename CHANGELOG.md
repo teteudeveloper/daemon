@@ -17,3 +17,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On-screen indicator
 - Page for phones and other computers in the local network
 - `daemond set` to change settings
+- Fixed set of requests to measure the language model

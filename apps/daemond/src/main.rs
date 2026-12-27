@@ -3,6 +3,8 @@ mod control;
 #[cfg(feature = "dev-text")]
 mod dev;
 mod engines;
+#[cfg(feature = "dev-text")]
+mod evaluation;
 mod session;
 
 use std::{
@@ -94,6 +96,10 @@ fn dispatch() -> Result<()> {
         Command::Try { requests } => {
             init_logging()?;
             block_on(dev::try_requests(load_config(None)?.0, &requests))?;
+        }
+        #[cfg(feature = "dev-text")]
+        Command::Evaluate { file } => {
+            block_on(evaluation::evaluate(&Config::parse("")?, &file))?;
         }
         #[cfg(feature = "dev-text")]
         Command::WakeTest { config } => {

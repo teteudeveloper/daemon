@@ -643,8 +643,10 @@ dependencies = [
  "futures-util",
  "hound",
  "ort",
+ "serde",
  "serde_json",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]
