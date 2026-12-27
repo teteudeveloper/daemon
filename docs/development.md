@@ -44,7 +44,7 @@ cargo run -p daemond --features dev-text -- wake-test
 cargo run --release -p daemond --features dev-text -- evaluate evals/requests.toml
 ```
 
-It asks the configured model each request in [evals/requests.toml](../evals/requests.toml), with the default settings and a temporary home. Actions are simulated, while questions about the computer and the web are real, so it needs Ollama and a connection. Run it before and after changing the prompt, the tools or the model. Answers vary a little between runs.
+It asks the configured model each request in [evals/requests.toml](../evals/requests.toml), with the default settings and a temporary home. Actions are simulated, while questions about the computer and the web are real, so it needs Ollama and a connection. Add `--config FILE` to measure other settings. Run it before and after changing the prompt, the tools or the model. Answers vary a little between runs.
 
 Each case lists the tools it must use (`calls`), text their arguments must contain (`arguments`), whether it must ask for a confirmation (`confirms`), words of which one must be said (`says`) and words that must not be said (`avoids`).
 

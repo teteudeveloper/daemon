@@ -98,8 +98,12 @@ fn dispatch() -> Result<()> {
             block_on(dev::try_requests(load_config(None)?.0, &requests))?;
         }
         #[cfg(feature = "dev-text")]
-        Command::Evaluate { file } => {
-            block_on(evaluation::evaluate(&Config::parse("")?, &file))?;
+        Command::Evaluate { file, config } => {
+            let config = match config {
+                Some(file) => Config::load(&file)?,
+                None => Config::parse("")?,
+            };
+            block_on(evaluation::evaluate(&config, &file))?;
         }
         #[cfg(feature = "dev-text")]
         Command::WakeTest { config } => {

@@ -9,6 +9,32 @@ if ((EUID == 0)); then
     exit 1
 fi
 
+light=()
+case "${1:-}" in
+    "") ;;
+    --light) light=(--light) ;;
+    *)
+        echo "uso: $0 [--light]" >&2
+        exit 2
+        ;;
+esac
+
+setting() {
+    local file value
+    for file in "$CONFIG/daemon.toml" config/daemon.toml; do
+        [[ -f "$file" ]] || continue
+        value="$(sed -n "/^\[$1\]/,/^\[/s/^$2 *= *\"\([^\"]*\)\".*/\1/p" "$file")"
+        if [[ -n "$value" ]]; then
+            echo "$value"
+            return
+        fi
+    done
+}
+
+if ((${#light[@]} == 0)) && [[ "$(setting stt main_model)" == small-q5_1 ]]; then
+    light=(--light)
+fi
+
 missing=()
 needs() {
     command -v "$1" >/dev/null || missing+=("$1")
@@ -43,7 +69,13 @@ if [[ "$programs" != bin ]]; then
 fi
 
 echo "==> Verificando os modelos de voz (cerca de 1 GB na primeira vez)"
-./scripts/download-models.sh
+./scripts/download-models.sh "${light[@]}"
+
+if [[ "${1:-}" == --light ]]; then
+    echo "==> Escolhendo os modelos leves"
+    "$programs/daemond" set stt.main_model small-q5_1
+    "$programs/daemond" set llm.model qwen2.5:1.5b
+fi
 
 echo "==> Verificando a configuração"
 "$programs/daemond" check-config
@@ -66,12 +98,12 @@ if [[ -x "$COSMIC_LAUNCHER/desktop-entries" && -f "$COSMIC_LAUNCHER/plugin.ron" 
     install -Dm644 -t "$LAUNCHER" "$COSMIC_LAUNCHER/plugin.ron"
 fi
 
-model="$(sed -n '/^\[llm\]/,/^\[/s/^model *= *"\([^"]*\)".*/\1/p' config/daemon.toml)"
+model="$(setting llm model)"
 if ! command -v ollama >/dev/null || ! ollama list >/dev/null 2>&1; then
     echo "aviso: o Ollama não está em execução. Os comandos diretos funcionam sem ele;"
     echo "       para conversar, inicie-o e execute: ollama pull $model"
 elif ! ollama show "$model" >/dev/null 2>&1; then
-    echo "==> Baixando a IA $model (cerca de 2,5 GB)"
+    echo "==> Baixando a IA $model (de 1 a 2,5 GB)"
     ollama pull "$model"
 fi
 

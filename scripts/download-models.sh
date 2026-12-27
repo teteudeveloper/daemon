@@ -8,6 +8,16 @@ readonly SILERO="https://raw.githubusercontent.com/snakers4/silero-vad/v6.3/src/
 readonly SPEAKER="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models"
 readonly MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/daemon/models"
 
+light=false
+case "${1:-}" in
+    "") ;;
+    --light) light=true ;;
+    *)
+        echo "uso: $0 [--light]" >&2
+        exit 2
+        ;;
+esac
+
 is_intact() {
     [[ -f "$2" ]] && echo "$1  $2" | sha256sum --check --status
 }
@@ -67,7 +77,11 @@ bc578e510d52a96d6940d46f12e96d7b3df00905dbea075113226d100e6e1ab0 im_nicola
 VOICES
 
 start 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe "$WHISPER/ggml-base.bin" whisper/ggml-base.bin
-start 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 "$WHISPER/ggml-large-v3-turbo-q5_0.bin" whisper/ggml-large-v3-turbo-q5_0.bin
+if [[ "$light" == true ]]; then
+    start ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb "$WHISPER/ggml-small-q5_1.bin" whisper/ggml-small-q5_1.bin
+else
+    start 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 "$WHISPER/ggml-large-v3-turbo-q5_0.bin" whisper/ggml-large-v3-turbo-q5_0.bin
+fi
 start f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31 "$SILERO/silero_vad.onnx" silero/silero_vad.onnx
 start 53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b "$SPEAKER/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx" speaker/campplus.onnx
 

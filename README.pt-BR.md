@@ -30,7 +30,7 @@ cd daemon
 ./scripts/install.sh
 ```
 
-Sem placa da NVIDIA, use o pacote `ollama` no lugar de `ollama-cuda`.
+Sem placa da NVIDIA, use o pacote `ollama` no lugar de `ollama-cuda`. Sem nenhuma placa de vídeo dedicada, instale com `./scripts/install.sh --light`, que escolhe modelos menores. Eles respondem mais rápido no processador, mas erram mais.
 
 O instalador não usa `sudo`: compila, baixa os modelos (cerca de 1,4 GB de voz e 2,5 GB da IA) e instala tudo na sua pasta pessoal. Execute-o de novo para atualizar. Depois, procure **Daemon** no menu de aplicativos.
 

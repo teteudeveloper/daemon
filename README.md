@@ -44,7 +44,7 @@ cd daemon
 ./scripts/install.sh
 ```
 
-Without an NVIDIA card, use the `ollama` package instead of `ollama-cuda`.
+Without an NVIDIA card, use the `ollama` package instead of `ollama-cuda`. Without any dedicated graphics card, install with `./scripts/install.sh --light`, which picks smaller models. They answer faster on the processor but make more mistakes.
 
 The installer never uses `sudo`. It compiles the project, downloads the models (about 1.4 GB for speech and 2.5 GB for the language model) and installs everything in your home directory. Run it again to update.
 
