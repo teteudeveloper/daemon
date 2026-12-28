@@ -88,9 +88,19 @@ test("a shortcut controls the computer", async () => {
   assert.equal(await page.evaluate(`document.getElementById("panel").open`), false);
 });
 
-test("settings are shown and saved", async () => {
+test("the settings are not offered with the controls", async () => {
+  assert.equal(await page.evaluate(`document.querySelectorAll("nav button").length`), 2);
+  const offset = await page.evaluate(`(() => {
+    const { left, right } = document.getElementById("microphone").getBoundingClientRect();
+    return Math.abs(left - (innerWidth - right));
+  })()`);
+  assert.ok(offset <= 2, `off by ${offset}px`);
+});
+
+test("settings are shown and saved on the computer", async () => {
   const name = `document.querySelector('[name="assistant.name"]')`;
-  await page.click("#open-settings");
+  await page.evaluate(`location.assign("/?settings")`);
+  await page.until(`location.search === "" && document.getElementById("settings")?.open`);
   await page.until(`document.getElementById("settings").open && ${name}.value === "Daemon"`);
   await page.evaluate(`${name}.value = "Luna"`);
   await page.evaluate(`document.querySelector('[name="wake.name_required"]').checked = true`);

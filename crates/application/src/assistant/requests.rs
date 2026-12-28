@@ -12,7 +12,7 @@ use crate::{
     understanding::{
         commands,
         controls::{self, Control},
-        reminders, research,
+        limits, reminders, research,
     },
 };
 
@@ -50,6 +50,10 @@ impl Assistant {
         }
         if let Some((name, steps)) = self.routine(understood) {
             self.run_routine(request, &name, &steps).await;
+            return;
+        }
+        if let Some(limit) = limits::recognize(understood) {
+            self.respond(limit).await;
             return;
         }
         match controls::recognize(understood) {
@@ -122,9 +126,24 @@ impl Assistant {
             args: args.clone(),
         };
         let turn = Turn::with_call(request, call);
-        match self.attempt(name, args).await {
+        let mut attempt = self.attempt(name, args.clone()).await;
+        let mut name = name;
+        if name == tool_names::OPEN_APPLICATION
+            && matches!(&attempt, Attempt::Done(Report { result: Err(_), .. }))
+            && self.agent.offers(tool_names::OPEN_WEBSITE)
+            && !self.is_interrupted()
+        {
+            let site = json!({ "site": args["application"] });
+            if let Attempt::Done(report) = self.attempt(tool_names::OPEN_WEBSITE, site).await
+                && report.result.is_ok()
+            {
+                name = tool_names::OPEN_WEBSITE;
+                attempt = Attempt::Done(report);
+            }
+        }
+        match attempt {
             Attempt::Done(Report { result: Err(_), .. })
-                if is_about_application(name) && !self.is_interrupted() =>
+                if is_worth_a_thought(name) && !self.is_interrupted() =>
             {
                 self.converse(Turn::new(request)).await;
             }
@@ -162,8 +181,13 @@ impl Assistant {
     }
 }
 
-fn is_about_application(tool: &str) -> bool {
-    [tool_names::OPEN_APPLICATION, tool_names::CLOSE_APPLICATION].contains(&tool)
+fn is_worth_a_thought(tool: &str) -> bool {
+    [
+        tool_names::OPEN_APPLICATION,
+        tool_names::OPEN_WEBSITE,
+        tool_names::CLOSE_APPLICATION,
+    ]
+    .contains(&tool)
 }
 
 pub(super) fn note(turn: &mut Turn, tool: &str, result: Result<Value, String>) {

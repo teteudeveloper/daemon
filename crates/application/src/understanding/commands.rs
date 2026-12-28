@@ -12,17 +12,46 @@ pub enum Command {
     Volume(VolumeChange),
     Media(MediaAction),
     Power(PowerAction),
-    OpenApplication { name: String },
-    CloseApplication { name: String },
-    ForceClose { name: String },
-    OpenFile { query: String, folder: bool },
-    FindFile { query: String },
-    TrashFile { query: String },
-    RunFile { query: String },
-    InstallPackage { name: String },
-    RemovePackage { name: String },
-    MoveFile { query: String, folder: String },
-    RenameFile { query: String, name: String },
+    OpenApplication {
+        name: String,
+    },
+    OpenWebsite {
+        site: String,
+        search: Option<String>,
+    },
+    CloseApplication {
+        name: String,
+    },
+    ForceClose {
+        name: String,
+    },
+    OpenFile {
+        query: String,
+        folder: bool,
+    },
+    FindFile {
+        query: String,
+    },
+    TrashFile {
+        query: String,
+    },
+    RunFile {
+        query: String,
+    },
+    InstallPackage {
+        name: String,
+    },
+    RemovePackage {
+        name: String,
+    },
+    MoveFile {
+        query: String,
+        folder: String,
+    },
+    RenameFile {
+        query: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +88,8 @@ pub enum MediaAction {
     Next,
     Previous,
     Current,
+    Forward(u32),
+    Back(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +109,9 @@ macro_rules! rule {
 pub fn recognize(request: &str) -> Option<Command> {
     let folded = fold(request);
     let text = without_courtesy(&folded);
+    if let Some(command) = website(request, text) {
+        return Some(command);
+    }
     if has_second_request(text) {
         return None;
     }
@@ -367,16 +401,29 @@ fn media(text: &str) -> Option<MediaAction> {
     );
     rule!(
         NEXT,
-        r"^(?:proxima|(?:proxima|pula|pule|pular|passa|passe|passar|avanca|avance|muda|mude|troca|troque|toca|vai)(?: de| a| para a| pra| essa| esta)*(?: proxima)? (?:musica|faixa))$"
+        r"^(?:proxima|(?:proxima|pula|pule|pular|passa|passe|passar|avanca|avance|muda|mude|troca|troque|toca|vai)(?: de| a| para a| pra| essa| esta)*(?: proxima| proximo)? (?:musica|faixa|video|episodio)|(?:proximo|pula o|pula esse|passa o|passa esse)(?: video| episodio)?)$"
     );
     rule!(
         PREVIOUS,
-        r"^(?:(?:volta|volte|voltar|toca|toque|coloca|vai)(?: para a| pra| a)? )?(?:musica|faixa) anterior$"
+        r"^(?:(?:(?:volta|volte|voltar|toca|toque|coloca|vai)(?: para a| pra| a)? | o )?(?:musica|faixa|video|episodio) anterior|volta (?:a |uma )(?:musica|faixa))$"
     );
     rule!(
         CURRENT,
         r"^(?:que|qual(?: e)?(?: o nome da| a)?) (?:musica|faixa)(?: e)?(?: essa| esta)?(?: que)?(?: esta| ta)?(?: tocando)?$"
     );
+    rule!(
+        SKIP,
+        r"^(?:(?P<back>volta|volte|voltar|retrocede|recua)|avanca|avance|avancar|adianta|adiante|pula|pule) (?:mais )?(?:uns |umas )?(?P<n>.+?) (?P<unit>segundo|minuto)s?(?: (?:do|da|no|na|o|a|de|desse|nesse) (?:video|filme|episodio|musica|podcast|serie))?$"
+    );
+    if let Some(found) = SKIP.captures(text) {
+        let amount = percent(&found["n"])?;
+        let seconds = amount * if &found["unit"] == "minuto" { 60 } else { 1 };
+        return Some(if found.name("back").is_some() {
+            MediaAction::Back(seconds)
+        } else {
+            MediaAction::Forward(seconds)
+        });
+    }
     [
         (&PAUSE, MediaAction::Pause),
         (&PREVIOUS, MediaAction::Previous),
@@ -386,6 +433,67 @@ fn media(text: &str) -> Option<MediaAction> {
     ]
     .into_iter()
     .find_map(|(rule, action)| rule.is_match(text).then_some(action))
+}
+
+fn website(request: &str, text: &str) -> Option<Command> {
+    const SITE: &str = r"(?:youtube|you tube|spotify|netflix|google|github|amazon|mercado livre|twitch|reddit|tiktok|globoplay|prime video|wikipedia|google maps|youtube music)";
+    static INSIDE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(&format!(
+            r"^(?:abre|abra|entra|entre|acessa|vai) (?:o |a |no |na )?(?P<s>{SITE}) e (?:depois )?(?:pesquisa|pesquise|procura|procure|busca|busque|coloca|coloque|bota|toca|toque|poe) (?:por |pelo |pela )?(?:um |uma |uns |o |a |os |as )?(?P<q>.+)$"
+        ))
+    });
+    static SEARCH: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(&format!(
+            r"^(?:pesquisa|pesquise|pesquisar|procura|procure|procurar|busca|busque|buscar|coloca|coloque|bota|bote|poe|toca|toque|tocar|abre|abra|acha|ache|quero (?:ver|ouvir|assistir)) (?:por |pelo |pela )?(?:um |uma |uns |o |a |os |as )?(?P<q>.+?) (?:no|na|pelo|pela) (?P<s>{SITE})$"
+        ))
+    });
+    rule!(
+        BROWSER,
+        r"^(?:abre|abra|abrir|entra|entre|acessa|acesse) (?:o |a |no |na )?(?:(?:site|pagina) (?:do |da |de )?)?(?P<s>.+?) (?:no|pelo) (?:navegador|chrome|google chrome|firefox|brave)$"
+    );
+    rule!(
+        PAGE,
+        r"^(?:(?:abre|abra|abrir) (?:o |a )?(?:site|pagina) (?:do |da |de )?|(?:entra|entre|acessa|acesse) (?:no |na |o |a )?(?:(?:site|pagina) (?:do |da |de )?)?)(?P<s>.+)$"
+    );
+    rule!(
+        ADDRESS,
+        r"(?i)^[\s,.]*(?:por favor,? )?(?:abre|abra|abrir|entra|entre|acessa|acesse) (?:(?:o|a|no|na|em) )?(?:(?:site|página|pagina) (?:do |da |de )?)?(?P<s>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)[\s.!?]*$"
+    );
+    const VAGUE: &[&str] = &[
+        "musica",
+        "video",
+        "som",
+        "volume",
+        "audio",
+        "conta",
+        "minha conta",
+    ];
+
+    if let Some(found) = ADDRESS.captures(request) {
+        return Some(Command::OpenWebsite {
+            site: found["s"].to_owned(),
+            search: None,
+        });
+    }
+    if let Some(found) = INSIDE.captures(text).or_else(|| SEARCH.captures(text)) {
+        let search = found["q"].to_owned();
+        let spoken = &found["s"] == "google" && !text.starts_with("abr");
+        if VAGUE.contains(&search.as_str()) || spoken || has_second_request(&search) {
+            return None;
+        }
+        return Some(Command::OpenWebsite {
+            site: found["s"].to_owned(),
+            search: Some(search),
+        });
+    }
+    if has_second_request(text) {
+        return None;
+    }
+    let found = BROWSER.captures(text).or_else(|| PAGE.captures(text))?;
+    Some(Command::OpenWebsite {
+        site: found["s"].to_owned(),
+        search: None,
+    })
 }
 
 fn power(text: &str) -> Option<PowerAction> {
@@ -778,6 +886,63 @@ mod tests {
             "para de ouvir",
         ] {
             assert_eq!(recognize(request), None, "{request}");
+        }
+    }
+
+    #[test]
+    fn websites_are_opened_and_searched() {
+        let site = |site: &str, search: Option<&str>| {
+            Some(Command::OpenWebsite {
+                site: site.to_owned(),
+                search: search.map(str::to_owned),
+            })
+        };
+        for (request, expected) in [
+            ("Abre o YouTube no navegador.", site("youtube", None)),
+            ("entra no GitHub", site("github", None)),
+            ("abre o site da Netflix", site("netflix", None)),
+            ("abre teteu.dev", site("teteu.dev", None)),
+            (
+                "coloca um vídeo de lo-fi no YouTube",
+                site("youtube", Some("video de lo fi")),
+            ),
+            (
+                "abre o YouTube e procura por receita de bolo",
+                site("youtube", Some("receita de bolo")),
+            ),
+            (
+                "toca Charlie Brown no Spotify, por favor",
+                site("spotify", Some("charlie brown")),
+            ),
+        ] {
+            assert_eq!(recognize(request), expected, "{request}");
+        }
+        let name = |name: &str| {
+            Some(Command::OpenApplication {
+                name: name.to_owned(),
+            })
+        };
+        assert_eq!(recognize("abre o YouTube"), name("youtube"));
+        assert_eq!(recognize("abre o VS Code"), name("vs code"));
+        assert_eq!(recognize("pesquisa o preço do dólar no Google"), None);
+        assert_eq!(recognize("toca a música no Spotify"), None);
+    }
+
+    #[test]
+    fn what_is_playing_can_be_skipped() {
+        for (request, action) in [
+            ("volta dez segundos do vídeo", MediaAction::Back(10)),
+            ("avança 30 segundos", MediaAction::Forward(30)),
+            ("pula um minuto do filme", MediaAction::Forward(60)),
+            ("próximo vídeo", MediaAction::Next),
+            ("volta a música", MediaAction::Previous),
+            ("vídeo anterior", MediaAction::Previous),
+        ] {
+            assert_eq!(
+                recognize(request),
+                Some(Command::Media(action)),
+                "{request}"
+            );
         }
     }
 }

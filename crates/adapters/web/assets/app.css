@@ -74,7 +74,7 @@ input::placeholder { color: var(--dim); }
 nav { display: grid; grid-template-columns: repeat(3, 1fr); place-items: center; padding-bottom: 6px; }
 nav button { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: var(--dim); }
 #microphone {
-  width: 80px; height: 80px; color: var(--text);
+  grid-column: 2; width: 80px; height: 80px; color: var(--text);
   background: var(--surface); border: 1px solid var(--line);
   transition: background .25s, color .25s, transform .15s;
 }

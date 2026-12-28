@@ -7,10 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The phone page is centered on large screens and is operated only by voice
+- The settings can only be changed on the computer
 - The orb on the phone page is drawn with lines of light that keep moving and follow the voice
+
+### Added
+
+- Websites are opened by name or address, and searched: "coloca um vídeo de lo-fi no YouTube"
+- What is playing can be skipped forward or back by some seconds
 
 ### Fixed
 
+- The phone cut sentences at short pauses, and could take its own answer as a request
+- "Música anterior" only restarted the song in some players
+- Locking the screen on COSMIC was reported as a failure
+- What cannot be done, such as unlocking the screen, is said instead of doing something else
 - Questions in English, Spanish and Italian were sometimes answered in Portuguese
 - A command that failed after being confirmed was proposed again and again
 - "confirmo" said together with the end of the question was ignored

@@ -260,7 +260,6 @@ function read(field) {
   return field.type === "range" || "number" in field.dataset ? Number(field.value) : field.value.trim();
 }
 
-$("open-settings").addEventListener("click", openSettings);
 $("options").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {

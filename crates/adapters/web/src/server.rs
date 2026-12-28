@@ -136,7 +136,12 @@ fn router(remote: Remote) -> Router {
         .route("/api/status", get(status))
         .route("/api/ask", post(ask))
         .route("/api/stop", post(stop))
-        .route("/api/settings", get(settings).post(change_settings))
+        .route(
+            "/api/settings",
+            get(settings)
+                .post(change_settings)
+                .layer(middleware::from_fn(only_here)),
+        )
         .layer(middleware::from_fn_with_state(
             Arc::clone(&context),
             only_paired,
@@ -309,6 +314,21 @@ fn key(headers: &HeaderMap) -> Option<&str> {
         .filter_map(|cookies| cookies.to_str().ok())
         .flat_map(|cookies| cookies.split(';'))
         .find_map(|cookie| cookie.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+async fn only_here(request: Request, next: Next) -> Response {
+    let is_here = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|ConnectInfo(peer)| peer.ip().to_canonical().is_loopback());
+    if is_here {
+        next.run(request).await
+    } else {
+        refuse(
+            StatusCode::FORBIDDEN,
+            "as configurações ficam só no computador",
+        )
+    }
 }
 
 async fn only_paired(State(context): Shared, request: Request, next: Next) -> Response {

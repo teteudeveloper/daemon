@@ -9,7 +9,7 @@ A personal voice assistant for Linux that listens, understands, acts and answers
 
 > **Status: experimental.** Daemon is developed and tested on a single machine (CachyOS, COSMIC, NVIDIA RTX 3050). Expect rough edges elsewhere.
 
-![The phone page: idle, speaking, computer controls and settings](docs/images/phone.webp)
+![The phone page: idle, speaking and computer controls](docs/images/phone.webp)
 
 ## Highlights
 

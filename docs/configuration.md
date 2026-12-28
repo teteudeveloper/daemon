@@ -8,7 +8,7 @@ daemond check-config
 systemctl --user restart daemond
 ```
 
-The most common options are also in the settings screen, which needs `remote.enabled`: right-click the application icon and choose **Configurações**, or tap the sliders on the phone page.
+The most common options are also in the settings screen, which needs `remote.enabled`: right-click the application icon and choose **Configurações**. They apply to the phone page too.
 
 Unknown options are rejected, and all invalid values are listed together.
 

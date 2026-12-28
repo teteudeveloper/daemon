@@ -32,7 +32,11 @@ fn kind(
 static KINDS: LazyLock<Vec<Kind>> = LazyLock::new(|| {
     vec![
         kind(
-            &[tool_names::OPEN_FILE, tool_names::OPEN_APPLICATION],
+            &[
+                tool_names::OPEN_FILE,
+                tool_names::OPEN_APPLICATION,
+                tool_names::OPEN_WEBSITE,
+            ],
             "abrir|iniciar",
             "abrindo|iniciando",
             "abri|iniciei",

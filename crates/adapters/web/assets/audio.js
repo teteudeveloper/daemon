@@ -1,5 +1,5 @@
 const SPEECH_RATE = 16000;
-const PAUSE = 0.75;
+const PAUSE = 0.55;
 const LONGEST = 110;
 const ONSET = 0.09;
 const CUT_IN = 0.32;
@@ -35,6 +35,7 @@ export class Audio {
   #worklet = null;
 
   #stream = null;
+  #awake = null;
   #nodes = [];
   #pieces = [];
   #kept = 0;
@@ -93,7 +94,7 @@ export class Audio {
 
   async open() {
     if (this.#stream) return;
-    if (!navigator.mediaDevices) throw new Error("Este navegador não libera o microfone. Escreva o pedido.");
+    if (!navigator.mediaDevices) throw new Error("Este navegador não libera o microfone. Abra a página no Safari ou no Chrome.");
     session("play-and-record");
     let stream;
     try {
@@ -102,7 +103,7 @@ export class Audio {
       });
     } catch {
       session("playback");
-      throw new Error("Sem acesso ao microfone. Libere nas permissões do navegador ou escreva o pedido.");
+      throw new Error("Sem acesso ao microfone. Libere nas permissões do navegador e toque de novo.");
     }
     this.#stream = stream;
     stream.getAudioTracks()[0].onended = () => this.close();
@@ -117,12 +118,25 @@ export class Audio {
     this.#nodes = [source, capture];
     this.#forget();
     this.onmicrophone(true);
+    this.#stayAwake();
+  }
+
+  async #stayAwake() {
+    try {
+      const awake = await navigator.wakeLock?.request("screen");
+      if (this.#stream) this.#awake = awake;
+      else awake?.release();
+    } catch {
+      this.#awake = null;
+    }
   }
 
   close() {
     const stream = this.#stream;
     if (!stream) return;
     this.#stream = null;
+    this.#awake?.release().catch(() => {});
+    this.#awake = null;
     for (const node of this.#nodes) node.disconnect();
     this.#nodes = [];
     for (const track of stream.getTracks()) track.stop();

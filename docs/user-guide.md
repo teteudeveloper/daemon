@@ -61,9 +61,9 @@ The browser warns about the certificate on the first visit, because your compute
 
 `daemond devices` lists paired devices, and `daemond disconnect` removes all of them.
 
-The page is operated by voice. It has a large microphone button, a panel with volume, music, browser and screen lock, and the settings.
+The page is operated by voice. It has a large microphone button, and a panel with volume, music, browser and screen lock. Leave the microphone on and talk as you would at the computer: it waits for you to finish the sentence, and the screen stays on meanwhile.
 
-A paired device controls the computer and can change those settings. Pair only your own, and keep this off on public networks.
+The settings are the ones of the computer, and can only be changed there. A paired device controls the computer, so pair only your own, and keep this off on public networks.
 
 ## Indicator
 

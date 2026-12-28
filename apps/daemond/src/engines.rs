@@ -23,9 +23,9 @@ use daemon_speech::{
 };
 use daemon_system::{
     Boundaries, CloseApplication, FindFile, ForceClose, InstallPackage, Media, MoveFile,
-    OpenApplication, OpenFile, Power, RemovePackage, RenameFile, RunCommand, RunFile, RunShell,
-    Sandbox, SystemInfo, SystemRunner, TrashFile, Volume, Weather, WebSearch, describe_computer,
-    installed_applications,
+    OpenApplication, OpenFile, OpenWebsite, Power, RemovePackage, RenameFile, RunCommand, RunFile,
+    RunShell, Sandbox, SystemInfo, SystemRunner, TrashFile, Volume, Weather, WebSearch,
+    describe_computer, installed_applications,
 };
 use ort::environment::Environment;
 use tokio::sync::watch;
@@ -172,6 +172,7 @@ pub fn tools(config: &Config, boundaries: &Boundaries, sandbox: &Sandbox) -> Vec
         Arc::new(Media),
         Arc::new(Power::default()),
         Arc::new(OpenApplication { runner: runner() }),
+        Arc::new(OpenWebsite { runner: runner() }),
         Arc::new(CloseApplication { runner: runner() }),
         Arc::new(ForceClose { runner: runner() }),
         Arc::new(FindFile {

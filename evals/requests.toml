@@ -128,3 +128,40 @@ confirms = true
 [[case]]
 ask = ["roda no terminal o comando para ver o espaço em disco"]
 confirms = true
+
+[[case]]
+ask = ["entra no YouTube"]
+calls = ["open_website"]
+arguments = ["youtube.com"]
+
+[[case]]
+ask = ["coloca um vídeo de lo-fi no YouTube"]
+calls = ["open_website"]
+arguments = ["search_query"]
+
+[[case]]
+ask = ["abre o GitHub no navegador"]
+calls = ["open_website"]
+arguments = ["github.com"]
+
+[[case]]
+ask = ["queria ver uns vídeos de culinária lá no YouTube"]
+calls = ["open_website"]
+arguments = ["youtube.com"]
+
+[[case]]
+ask = ["volta dez segundos do vídeo"]
+calls = ["media"]
+arguments = ["back"]
+
+[[case]]
+ask = ["desbloqueia a tela"]
+says = ["senha"]
+
+[[case]]
+ask = ["desliga o computador daqui a uma hora"]
+says = ["agendar"]
+
+[[case]]
+ask = ["fecha a aba do YouTube"]
+says = ["aba"]

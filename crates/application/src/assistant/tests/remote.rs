@@ -123,3 +123,45 @@ async fn who_leaves_does_not_hold_the_assistant() {
     room.wait(2).await;
     assert_eq!(room.say("conta uma piada").await, ["Entendi."]);
 }
+
+impl Room {
+    async fn speak(&self, text: &str) -> mpsc::Receiver<RemoteEvent> {
+        let (_, clip) = self.begin(text).await;
+        self.send_remote(RemoteInput::Speech(clip)).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unfinished_sentence_waits_for_the_rest() {
+    let room = Room::open("remote-unfinished");
+    let events = room.speak("coloca o volume em").await;
+    room.wait(1).await;
+    assert!(room.done().is_empty());
+    room.control(ControlCommand::Stop).await;
+    assert_eq!(
+        collect(events).await,
+        ["heard coloca o volume em", "done None"]
+    );
+    let answered = collect(room.speak("30%").await).await;
+    assert_eq!(answered[0], "heard coloca o volume em 30%");
+    assert_eq!(room.done().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unfinished_sentence_is_answered_after_a_while() {
+    let room = Room::open("remote-patience");
+    let events = room.speak("eu queria saber se").await;
+    assert!(collect(events).await.contains(&"say Entendi.".to_owned()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_answer_is_not_taken_as_a_request() {
+    let room = Room::open("remote-echo");
+    room.model.says("Hoje vai fazer bastante sol em Curitiba.");
+    collect(room.speak("me conta uma novidade").await).await;
+    let echo = collect(room.speak("vai fazer bastante sol").await).await;
+    assert_eq!(echo, ["heard ", "done None"]);
+    room.wait(5).await;
+    let again = collect(room.speak("vai fazer bastante sol").await).await;
+    assert!(again.contains(&"say Entendi.".to_owned()), "{again:?}");
+}

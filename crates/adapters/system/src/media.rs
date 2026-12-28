@@ -6,17 +6,19 @@ use daemon_domain::{
     approval::ApprovedAction,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 use zbus::{Connection, OwnedVariant, Proxy, fdo::DBusProxy, proxy::CacheProperties};
 
-use crate::{choice, invalid, parse, unverified, verified};
+use crate::{invalid, parse, unverified, verified};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const RELAY: &str = "org.mpris.MediaPlayer2.playerctld";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PATIENCE: Duration = Duration::from_secs(3);
+const RESTARTED: Duration = Duration::from_secs(4);
+const SKIP: u32 = 10;
 const POLL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,6 +28,8 @@ pub struct Media;
 #[serde(deny_unknown_fields)]
 struct Args {
     action: Action,
+    #[serde(default)]
+    seconds: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -36,6 +40,8 @@ enum Action {
     Next,
     Previous,
     Current,
+    Forward,
+    Back,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,13 +108,74 @@ impl<'a> Player<'a> {
         })
     }
 
-    async fn execute(&self, action: Action) -> Result<ToolOutcome, ToolError> {
+    async fn position(&self) -> Option<Duration> {
+        let position: i64 = self.0.get_property("Position").await.ok()?;
+        u64::try_from(position).ok().map(Duration::from_micros)
+    }
+
+    async fn changes(&self, before: &Track) -> Result<bool, ToolError> {
+        let deadline = Instant::now() + PATIENCE / 2;
+        while Instant::now() < deadline {
+            if self.track().await? != *before {
+                return Ok(true);
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        Ok(false)
+    }
+
+    async fn go_back(&self, before: &Track) -> Result<ToolOutcome, ToolError> {
+        for _ in 0..2 {
+            self.0.call_method("Previous", &()).await.map_err(failed)?;
+            if self.changes(before).await? {
+                return Ok(verified(match self.track().await?.describe() {
+                    Some(track) => format!("Tocando {track}."),
+                    None => "Tocando.".to_owned(),
+                }));
+            }
+        }
+        if self
+            .position()
+            .await
+            .is_some_and(|position| position < RESTARTED)
+        {
+            return Ok(verified(
+                "Voltei pro começo, porque não tem nada antes dessa.",
+            ));
+        }
+        Ok(unverified(
+            "Pedi a anterior, mas o programa não trocou.",
+            "the player did not change",
+        ))
+    }
+
+    async fn skip(&self, seconds: u32, forward: bool) -> Result<ToolOutcome, ToolError> {
+        let able: bool = self.0.get_property("CanSeek").await.unwrap_or(false);
+        if !able {
+            return Err(ToolError::Refused(
+                "o que está tocando não deixa avançar nem voltar".to_owned(),
+            ));
+        }
+        let offset = i64::from(seconds) * 1_000_000;
+        let offset = if forward { offset } else { -offset };
+        self.0.call_method("Seek", &offset).await.map_err(failed)?;
+        let way = if forward { "Avancei" } else { "Voltei" };
+        let unit = if seconds == 1 { "segundo" } else { "segundos" };
+        Ok(unverified(
+            format!("{way} {seconds} {unit}."),
+            "the player accepted the request",
+        ))
+    }
+
+    async fn execute(&self, action: Action, seconds: u32) -> Result<ToolOutcome, ToolError> {
         let before = self.track().await?;
         let method = match action {
             Action::Play => "Play",
             Action::Pause => "Pause",
             Action::Next => "Next",
-            Action::Previous => "Previous",
+            Action::Previous => return self.go_back(&before).await,
+            Action::Forward => return self.skip(seconds, true).await,
+            Action::Back => return self.skip(seconds, false).await,
             Action::Current => {
                 return Ok(verified(match before.describe() {
                     Some(track) => format!("Esta é {track}."),
@@ -179,8 +246,21 @@ impl Tool for Media {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: Self::NAME.to_owned(),
-            description: "Controls the music or video that is playing".to_owned(),
-            parameters: choice("action", &["play", "pause", "next", "previous", "current"]),
+            description: "Controls the music or video that is playing. Forward and back skip \
+                          some seconds"
+                .to_owned(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["play", "pause", "next", "previous", "current", "forward", "back"],
+                    },
+                    "seconds": { "type": "integer", "description": "How much to skip" },
+                },
+                "required": ["action"],
+                "additionalProperties": false,
+            }),
         }
     }
 
@@ -221,7 +301,7 @@ impl Tool for Media {
         let name = choose(&players, args.action).ok_or_else(nothing_open)?;
         Player::new(&connection, name)
             .await?
-            .execute(args.action)
+            .execute(args.action, args.seconds.unwrap_or(SKIP))
             .await
     }
 }
@@ -253,6 +333,7 @@ mod tests {
         playing: bool,
         track: usize,
         obeys: bool,
+        position: i64,
     }
 
     #[interface(name = "org.mpris.MediaPlayer2.Player")]
@@ -267,6 +348,28 @@ mod tests {
 
         fn next(&mut self) {
             self.track += usize::from(self.obeys);
+        }
+
+        fn previous(&mut self) {
+            if self.position > 3_000_000 || self.track == 1 {
+                self.position = 0;
+            } else {
+                self.track -= 1;
+            }
+        }
+
+        fn seek(&mut self, offset: i64) {
+            self.position += offset;
+        }
+
+        #[zbus(property)]
+        fn position(&self) -> i64 {
+            self.position
+        }
+
+        #[zbus(property)]
+        fn can_seek(&self) -> bool {
+            self.obeys
         }
 
         #[zbus(property)]
@@ -293,6 +396,7 @@ mod tests {
             playing: false,
             track: 1,
             obeys,
+            position: 60_000_000,
         };
         let server = Builder::unix_stream(theirs)
             .server(Guid::generate())
@@ -306,7 +410,7 @@ mod tests {
             .unwrap();
         let mut outcomes = Vec::new();
         for action in actions {
-            outcomes.push(player.execute(*action).await.unwrap());
+            outcomes.push(player.execute(*action, 10).await.unwrap());
         }
         outcomes
     }
@@ -326,6 +430,25 @@ mod tests {
                 "Tocando Faixa 2, de Ana.",
                 "Esta é Faixa 2, de Ana.",
                 "Pausei."
+            ]
+        );
+        let outcomes = control(
+            true,
+            &[
+                Action::Next,
+                Action::Back,
+                Action::Previous,
+                Action::Previous,
+            ],
+        )
+        .await;
+        let said: Vec<&str> = outcomes.iter().map(summary).collect();
+        assert_eq!(
+            said[1..],
+            [
+                "Voltei 10 segundos.",
+                "Tocando Faixa 1, de Ana.",
+                "Voltei pro começo, porque não tem nada antes dessa.",
             ]
         );
         let ignored = control(false, &[Action::Play]).await;

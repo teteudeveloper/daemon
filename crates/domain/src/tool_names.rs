@@ -6,6 +6,7 @@ pub const MEDIA: &str = "media";
 pub const MOVE_FILE: &str = "move_file";
 pub const OPEN_APPLICATION: &str = "open_application";
 pub const OPEN_FILE: &str = "open_file";
+pub const OPEN_WEBSITE: &str = "open_website";
 pub const POWER: &str = "power";
 pub const REMOVE_PACKAGE: &str = "remove_package";
 pub const RENAME_FILE: &str = "rename_file";

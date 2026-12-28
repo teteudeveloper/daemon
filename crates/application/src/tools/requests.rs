@@ -7,10 +7,17 @@ pub fn request(command: Command) -> (&'static str, Value) {
     match command {
         Command::Tell(topic) => (tool_names::SYSTEM_INFO, json!({ "about": about(topic) })),
         Command::Volume(change) => (tool_names::VOLUME, volume(change)),
-        Command::Media(action) => (tool_names::MEDIA, json!({ "action": media(action) })),
+        Command::Media(action) => (tool_names::MEDIA, media(action)),
         Command::Power(action) => (tool_names::POWER, json!({ "action": power(action) })),
         Command::OpenApplication { name } => {
             (tool_names::OPEN_APPLICATION, json!({ "application": name }))
+        }
+        Command::OpenWebsite { site, search } => {
+            let mut args = json!({ "site": site });
+            if let Some(search) = search {
+                args["search"] = search.into();
+            }
+            (tool_names::OPEN_WEBSITE, args)
         }
         Command::CloseApplication { name } => (
             tool_names::CLOSE_APPLICATION,
@@ -73,14 +80,19 @@ fn volume(change: VolumeChange) -> Value {
     }
 }
 
-fn media(action: MediaAction) -> &'static str {
-    match action {
+fn media(action: MediaAction) -> Value {
+    let name = match action {
+        MediaAction::Forward(seconds) => {
+            return json!({ "action": "forward", "seconds": seconds });
+        }
+        MediaAction::Back(seconds) => return json!({ "action": "back", "seconds": seconds }),
         MediaAction::Play => "play",
         MediaAction::Pause => "pause",
         MediaAction::Next => "next",
         MediaAction::Previous => "previous",
         MediaAction::Current => "current",
-    }
+    };
+    json!({ "action": name })
 }
 
 fn power(action: PowerAction) -> &'static str {

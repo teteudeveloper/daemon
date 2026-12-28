@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{env, fs, path::PathBuf, time::Duration};
 
 use async_trait::async_trait;
 use daemon_domain::{
@@ -24,6 +24,7 @@ const POLL: Duration = Duration::from_millis(200);
 #[derive(Debug, Default)]
 pub struct Power {
     connection: Option<Connection>,
+    runtime: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +56,23 @@ impl Power {
         }
     }
 
+    fn has_lock_file(&self) -> bool {
+        let runtime = self
+            .runtime
+            .clone()
+            .or_else(|| env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from));
+        runtime
+            .and_then(|directory| fs::read_dir(directory).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|file| {
+                let name = file.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with("cosmic-greeter-") && name.ends_with(".lock")
+            })
+    }
+
     async fn lock(&self) -> Result<ToolOutcome, ToolError> {
         let connection = self.connect().await?;
         let user = Proxy::new(&connection, SERVICE, USER_PATH, USER)
@@ -75,13 +93,13 @@ impl Power {
         let deadline = Instant::now() + LOCKING;
         while Instant::now() < deadline {
             let locked = session.get_property("LockedHint").await;
-            if locked.map_err(failed)? {
+            if locked.map_err(failed)? || self.has_lock_file() {
                 return Ok(verified("Bloqueei a tela."));
             }
             tokio::time::sleep(POLL).await;
         }
         Ok(unverified(
-            "Pedi para bloquear a tela, mas o sistema não confirmou o bloqueio.",
+            "Mandei bloquear a tela.",
             "the session did not report being locked",
         ))
     }
@@ -256,6 +274,7 @@ mod tests {
         let (server, client) = tokio::try_join!(server, client).unwrap();
         let power = Power {
             connection: Some(client),
+            runtime: Some(PathBuf::from("/nonexistent")),
         };
         (power, log, server)
     }
@@ -294,6 +313,15 @@ mod tests {
         let (power, _, _server) = fake("yes", false).await;
         let outcome = run(&power, args).await.unwrap();
         assert!(matches!(outcome, ToolOutcome::Unverified { .. }));
-        assert!(summary(&outcome).contains("não confirmou"));
+        assert_eq!(summary(&outcome), "Mandei bloquear a tela.");
+
+        let directory = env::temp_dir().join(format!("daemon-lock-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("cosmic-greeter-3.lock"), "").unwrap();
+        let (mut power, _, _server) = fake("yes", false).await;
+        power.runtime = Some(directory.clone());
+        let outcome = run(&power, json!({ "action": "lock" })).await.unwrap();
+        assert!(matches!(outcome, ToolOutcome::Verified { .. }));
+        fs::remove_dir_all(directory).unwrap();
     }
 }

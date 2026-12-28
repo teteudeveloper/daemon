@@ -6,6 +6,7 @@ use tower::ServiceExt;
 use super::*;
 use crate::access::tests::access;
 
+const HERE: &str = "127.0.0.1:5000";
 const NEAR: &str = "192.168.0.20:5000";
 
 #[derive(Debug)]
@@ -198,7 +199,7 @@ async fn the_key_stays_out_of_reach_of_scripts() {
 }
 
 #[tokio::test]
-async fn settings_are_read_and_changed_only_by_paired_devices() {
+async fn settings_are_read_and_changed_only_on_the_computer() {
     let site = Site::new("settings");
     let key = site.key();
     let change = |key: &str, body: &str| {
@@ -208,13 +209,15 @@ async fn settings_are_read_and_changed_only_by_paired_devices() {
         request
     };
     let answer = site.send(NEAR, change(&key, r#"{"a": 1}"#)).await;
+    assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    let answer = site.send(HERE, change(&key, r#"{"a": 1}"#)).await;
     assert_eq!(answer.status(), StatusCode::OK);
-    let answer = site.send(NEAR, change(&key, r#"{"forbidden": 1}"#)).await;
+    let answer = site.send(HERE, change(&key, r#"{"forbidden": 1}"#)).await;
     assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
-    let answer = site.send(NEAR, change("other", r#"{"a": 2}"#)).await;
+    let answer = site.send(HERE, change("other", r#"{"a": 2}"#)).await;
     assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
     let answer = site
-        .send(NEAR, request("GET", "/api/settings", &key, ""))
+        .send(HERE, request("GET", "/api/settings", &key, ""))
         .await;
     let body = axum::body::to_bytes(answer.into_body(), 1_000)
         .await
