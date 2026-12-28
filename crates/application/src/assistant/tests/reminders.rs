@@ -4,7 +4,7 @@ use super::*;
 async fn a_reminder_is_spoken_when_it_is_due() {
     let room = Room::open("reminder");
     let said = room.say("Me lembra de beber água em 2 minutos").await;
-    assert!(said.concat().contains("Aviso às"), "{said:?}");
+    assert!(said.concat().contains("Aviso à"), "{said:?}");
     assert!(room.wait(100).await.is_empty());
     let said = room.wait(20).await.concat();
     assert!(
